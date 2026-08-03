@@ -75,7 +75,7 @@ use crate::{
         virtio_gpu_ctrl_hdr, virtio_gpu_ctx_create, virtio_gpu_resource_create_blob, GpuCommand,
         GpuCommandDecodeError, GpuResponse::ErrUnspec, GpuResponseEncodeError, VirtioGpuConfig,
         VirtioGpuResult, CONTROL_QUEUE, CURSOR_QUEUE, NUM_QUEUES, POLL_EVENT, QUEUE_SIZE,
-        VIRTIO_GPU_FLAG_FENCE, VIRTIO_GPU_FLAG_INFO_RING_IDX,
+        VIRTIO_GPU_FLAG_FENCE, VIRTIO_GPU_FLAG_INFO_RING_IDX, VIRTIO_GPU_F_BLOB_ALIGNMENT,
     },
     renderer::Renderer,
     GpuConfig,
@@ -155,6 +155,8 @@ impl VhostUserGpuBackend {
                 events_clear: 0.into(),
                 num_scanouts: Le32::from(0),
                 num_capsets: Le32::from(gpu_config.capsets().num_capsets()),
+                // SAFETY: sysconf(_SC_PAGESIZE) is always safe and returns the page size.
+                blob_alignment: Le32::from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u32),
             },
             event_idx_enabled: false,
             backend: None,
@@ -567,6 +569,7 @@ impl VhostUserBackend for VhostUserGpuBackend {
             | (1 << VIRTIO_RING_F_EVENT_IDX)
             | (1 << VIRTIO_GPU_F_VIRGL)
             | (1 << VIRTIO_GPU_F_RESOURCE_BLOB)
+            | (1 << VIRTIO_GPU_F_BLOB_ALIGNMENT)
             | (1 << VIRTIO_GPU_F_CONTEXT_INIT)
             | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits();
 
