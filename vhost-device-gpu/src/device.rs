@@ -74,7 +74,8 @@ use vmm_sys_util::{
 use crate::{
     gpu_types::VirtioGpuRing,
     protocol::{
-        virtio_gpu_ctrl_hdr, virtio_gpu_ctx_create, GpuCommand, GpuCommandDecodeError,
+        virtio_gpu_ctrl_hdr, virtio_gpu_ctx_create, virtio_gpu_resource_create_blob, GpuCommand,
+        GpuCommandDecodeError,
         GpuResponse::{ErrInvalidParameter, ErrUnspec},
         GpuResponseEncodeError, VirtioGpuConfig, VirtioGpuResult, CONTROL_QUEUE, CURSOR_QUEUE,
         NUM_QUEUES, POLL_EVENT, QUEUE_SIZE, VIRTIO_GPU_FLAG_FENCE, VIRTIO_GPU_FLAG_INFO_RING_IDX,
@@ -281,21 +282,18 @@ impl VhostUserGpuBackendInner {
                 fence_ids,
                 mut cmd_data,
             } => renderer.submit_command(hdr.ctx_id.into(), &mut cmd_data, &fence_ids),
-            GpuCommand::ResourceCreateBlob(_) => {
-                warn!("virtio_gpu: GpuCommand::ResourceCreateBlob unimplemented");
-                return Err(ErrUnspec);
+            GpuCommand::ResourceCreateBlob(req, iovecs) => {
+                Self::handle_resource_create_blob(renderer, hdr.ctx_id.into(), req, iovecs, mem)
             }
             GpuCommand::SetScanoutBlob(_) => {
                 warn!("virtio_gpu: GpuCommand::SetScanoutBlob unimplemented");
                 return Err(ErrUnspec);
             }
-            GpuCommand::ResourceMapBlob(_) => {
-                warn!("virtio_gpu: GpuCommand::ResourceMapBlob unimplemented");
-                return Err(ErrUnspec);
+            GpuCommand::ResourceMapBlob(req) => {
+                renderer.resource_map_blob(req.resource_id.into(), req.offset.into())
             }
-            GpuCommand::ResourceUnmapBlob(_) => {
-                warn!("virtio_gpu: GpuCommand::ResourceUnmapBlob unimplemented");
-                return Err(ErrUnspec);
+            GpuCommand::ResourceUnmapBlob(req) => {
+                renderer.resource_unmap_blob(req.resource_id.into())
             }
         }
     }
@@ -310,6 +308,25 @@ impl VhostUserGpuBackendInner {
             hdr.ctx_id.into(),
             req.context_init.into(),
             context_name.as_deref(),
+        )
+    }
+
+    fn handle_resource_create_blob(
+        renderer: &mut Renderer,
+        ctx_id: u32,
+        req: virtio_gpu_resource_create_blob,
+        vecs: Vec<(vm_memory::GuestAddress, usize)>,
+        mem: &GuestMemoryMmap,
+    ) -> VirtioGpuResult {
+        renderer.resource_create_blob(
+            ctx_id,
+            req.resource_id.into(),
+            req.blob_id.into(),
+            req.size.into(),
+            req.blob_mem.into(),
+            req.blob_flags.into(),
+            vecs,
+            mem,
         )
     }
 

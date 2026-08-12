@@ -707,7 +707,7 @@ pub enum GpuCommand {
         cmd_data: Vec<u8>,
         fence_ids: Vec<u64>,
     },
-    ResourceCreateBlob(virtio_gpu_resource_create_blob),
+    ResourceCreateBlob(virtio_gpu_resource_create_blob, Vec<(GuestAddress, usize)>),
     ResourceMapBlob(virtio_gpu_resource_map_blob),
     ResourceUnmapBlob(virtio_gpu_resource_unmap_blob),
     UpdateCursor(virtio_gpu_update_cursor),
@@ -777,7 +777,7 @@ impl GpuCommand {
             TransferToHost3d(_info) => "TransferToHost3d",
             TransferFromHost3d(_info) => "TransferFromHost3d",
             CmdSubmit3d { .. } => "CmdSubmit3d",
-            ResourceCreateBlob(_info) => "ResourceCreateBlob",
+            ResourceCreateBlob(_info, _vecs) => "ResourceCreateBlob",
             ResourceMapBlob(_info) => "ResourceMapBlob",
             ResourceUnmapBlob(_info) => "ResourceUnmapBlob",
             UpdateCursor(_info) => "UpdateCursor",
@@ -891,7 +891,27 @@ impl GpuCommand {
                 }
             }
             VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB => {
-                ResourceCreateBlob(reader.read_obj().map_err(|_| Error::DescriptorReadFailed)?)
+                let info: virtio_gpu_resource_create_blob =
+                    reader.read_obj().map_err(|_| Error::DescriptorReadFailed)?;
+
+                let entry_count = info.nr_entries.into();
+                if reader.available_bytes() == 0 && entry_count > 0 {
+                    return Err(GpuCommandDecodeError::DescriptorReadFailed);
+                }
+
+                let mut vecs = Vec::with_capacity(entry_count as usize);
+                for _ in 0..entry_count {
+                    match reader.read_obj::<virtio_gpu_mem_entry>() {
+                        Ok(entry) => {
+                            let addr = GuestAddress(entry.addr.into());
+                            let len: u32 = entry.length.into();
+                            vecs.push((addr, len as _))
+                        }
+                        Err(_) => return Err(GpuCommandDecodeError::DescriptorReadFailed),
+                    }
+                }
+
+                ResourceCreateBlob(info, vecs)
             }
             VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB => {
                 ResourceMapBlob(reader.read_obj().map_err(|_| Error::DescriptorReadFailed)?)

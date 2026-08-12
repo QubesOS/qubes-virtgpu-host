@@ -322,6 +322,8 @@ impl Renderer {
         size: u64,
         blob_mem: u32,
         blob_flags: u32,
+        vecs: Vec<(GuestAddress, usize)>,
+        mem: &GuestMemoryMmap,
     ) -> VirtioGpuResult {
         todo!();
     }
