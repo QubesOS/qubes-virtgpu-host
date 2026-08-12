@@ -50,7 +50,7 @@ use rutabaga_gfx::RutabagaFence;
 use thiserror::Error as ThisError;
 use vhost::vhost_user::{
     message::{VhostUserProtocolFeatures, VhostUserShMemConfig, VhostUserVirtioFeatures},
-    Backend, GpuBackend,
+    Backend,
 };
 use vhost_user_backend::{VhostUserBackend, VringEpollHandler, VringRwLock, VringT};
 use virtio_bindings::{
@@ -58,10 +58,7 @@ use virtio_bindings::{
         virtio_config::{VIRTIO_F_NOTIFY_ON_EMPTY, VIRTIO_F_RING_RESET, VIRTIO_F_VERSION_1},
         virtio_ring::{VIRTIO_RING_F_EVENT_IDX, VIRTIO_RING_F_INDIRECT_DESC},
     },
-    virtio_gpu::{
-        VIRTIO_GPU_F_CONTEXT_INIT, VIRTIO_GPU_F_EDID, VIRTIO_GPU_F_RESOURCE_BLOB,
-        VIRTIO_GPU_F_VIRGL,
-    },
+    virtio_gpu::{VIRTIO_GPU_F_CONTEXT_INIT, VIRTIO_GPU_F_RESOURCE_BLOB, VIRTIO_GPU_F_VIRGL},
 };
 use virtio_queue::{QueueOwnedT, Reader, Writer};
 use vm_memory::{ByteValued, GuestAddressSpace, GuestMemoryAtomic, GuestMemoryMmap, Le32};
@@ -131,7 +128,6 @@ struct VhostUserGpuBackendInner {
     virtio_cfg: VirtioGpuConfig,
     event_idx_enabled: bool,
     backend: Option<Backend>,
-    gpu_backend: Option<GpuBackend>,
     exit_consumer: EventConsumer,
     exit_notifier: EventNotifier,
     mem: Option<GuestMemoryAtomic<GuestMemoryMmap>>,
@@ -148,11 +144,7 @@ pub struct VhostUserGpuBackend {
 
 impl VhostUserGpuBackend {
     pub fn new(gpu_config: GpuConfig) -> Result<Arc<Self>> {
-        info!(
-            "GpuBackend using capsets: '{}', flags: {:?}",
-            gpu_config.capsets(),
-            gpu_config.flags()
-        );
+        info!("GpuBackend using capsets: {}", gpu_config.capsets());
         let (exit_consumer, exit_notifier) = new_event_consumer_and_notifier(EventFlag::NONBLOCK)
             .map_err(|_| Error::EventFdFailed)?;
 
@@ -165,7 +157,6 @@ impl VhostUserGpuBackend {
             },
             event_idx_enabled: false,
             backend: None,
-            gpu_backend: None,
             exit_consumer,
             exit_notifier,
             mem: None,
@@ -572,7 +563,7 @@ impl VhostUserBackend for VhostUserGpuBackend {
     }
 
     fn features(&self) -> u64 {
-        let mut features = (1 << VIRTIO_F_VERSION_1)
+        let features = (1 << VIRTIO_F_VERSION_1)
             | (1 << VIRTIO_F_RING_RESET)
             | (1 << VIRTIO_F_NOTIFY_ON_EMPTY)
             | (1 << VIRTIO_RING_F_INDIRECT_DESC)
@@ -582,10 +573,7 @@ impl VhostUserBackend for VhostUserGpuBackend {
             | (1 << VIRTIO_GPU_F_CONTEXT_INIT)
             | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits();
 
-        let inner = self.inner.lock().unwrap();
-        if !inner.gpu_config.flags().headless {
-            features |= 1 << VIRTIO_GPU_F_EDID;
-        }
+        // let inner = self.inner.lock().unwrap();
 
         features
     }
@@ -625,12 +613,6 @@ impl VhostUserBackend for VhostUserGpuBackend {
     fn set_backend_req_fd(&self, backend: Backend) {
         debug!("Set backend called");
         self.inner.lock().unwrap().backend = Some(backend);
-    }
-
-    fn set_gpu_socket(&self, backend: GpuBackend) -> IoResult<()> {
-        debug!("Set gpu backend called");
-        self.inner.lock().unwrap().gpu_backend = Some(backend);
-        Ok(())
     }
 
     fn get_config(&self, offset: u32, size: u32) -> Vec<u8> {

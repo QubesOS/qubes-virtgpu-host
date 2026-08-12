@@ -78,14 +78,12 @@ impl GpuCapset {
 /// This structure holds the configuration for the GPU backend
 pub struct GpuConfig {
     capset: GpuCapset,
-    flags: GpuFlags,
     gpu_device_fd: Option<OwnedFd>,
 }
 
 #[derive(Debug, Default)]
 pub struct GpuConfigBuilder {
     capset: Option<GpuCapset>,
-    flags: Option<GpuFlags>,
     gpu_device: Option<PathBuf>,
 }
 
@@ -95,18 +93,12 @@ impl GpuConfigBuilder {
         self
     }
 
-    pub fn set_flags(mut self, flags: GpuFlags) -> Self {
-        self.flags = Some(flags);
-        self
-    }
-
     pub fn set_gpu_device(mut self, gpu_device: PathBuf) -> Self {
         self.gpu_device = Some(gpu_device);
         self
     }
 
     pub fn build(self) -> Result<GpuConfig, GpuConfigError> {
-        let flags = self.flags.unwrap_or_default();
         let capset = self.capset.unwrap_or(GpuCapset::CROSS_DOMAIN);
 
         let gpu_device_fd = if let Some(gpu_device) = self.gpu_device {
@@ -129,46 +121,13 @@ impl GpuConfigBuilder {
 
         Ok(GpuConfig {
             capset,
-            flags,
             gpu_device_fd,
         })
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct GpuFlags {
-    pub use_egl: bool,
-    pub use_glx: bool,
-    pub use_gles: bool,
-    pub use_surfaceless: bool,
-    pub headless: bool,
-}
-
-impl GpuFlags {
-    // `const` version of `default()`
-    pub const fn new_default() -> Self {
-        Self {
-            use_egl: true,
-            use_glx: false,
-            use_gles: true,
-            use_surfaceless: true,
-            headless: false,
-        }
-    }
-}
-
-impl Default for GpuFlags {
-    fn default() -> Self {
-        Self::new_default()
-    }
-}
-
 #[derive(Debug, ThisError)]
 pub enum GpuConfigError {
-    #[error("Requested gfxstream-gles capset, but gles is disabled")]
-    GlesRequiredByGfxstream,
-    #[error("GPU device can only be specified when using virglrenderer mode")]
-    GpuDeviceNotSupportedByMode,
     #[error("Failed to open GPU device '{0}': {1}")]
     InvalidGpuDevice(PathBuf, std::io::Error),
 }
@@ -176,10 +135,6 @@ pub enum GpuConfigError {
 impl GpuConfig {
     pub const fn capsets(&self) -> GpuCapset {
         self.capset
-    }
-
-    pub const fn flags(&self) -> &GpuFlags {
-        &self.flags
     }
 
     pub fn gpu_device_fd(&self) -> Option<&OwnedFd> {

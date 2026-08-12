@@ -164,9 +164,9 @@ impl Renderer {
         let rutabaga = RutabagaBuilder::new(gpu_config.capsets().bits(), fence)
             .set_default_component(rutabaga_gfx::RutabagaComponentType::VirglRenderer)
             .set_rutabaga_paths(Some(rutabaga_paths))
-            .set_use_egl(gpu_config.flags().use_egl)
-            .set_use_gles(gpu_config.flags().use_gles)
-            .set_use_surfaceless(gpu_config.flags().use_surfaceless)
+            .set_use_egl(false)
+            .set_use_gles(false)
+            .set_use_surfaceless(true)
             // Since vhost-user-gpu is out-of-process this is the only type of blob resource that
             // could work, so this is always enabled
             .set_use_external_blob(true)
