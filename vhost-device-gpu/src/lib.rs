@@ -10,17 +10,18 @@
     clippy::must_use_candidate
 )]
 
+pub mod backend;
 pub mod device;
 pub mod protocol;
-pub mod backend;
 // Module for the common renderer trait
 pub mod gpu_types;
 pub mod renderer;
-#[cfg(test)]
-pub(crate) mod testutils;
 
 use std::{
-    fmt::{Display, Formatter}, fs::OpenOptions, os::{fd::OwnedFd, unix::fs::OpenOptionsExt as _}, path::{Path, PathBuf},
+    fmt::{Display, Formatter},
+    fs::OpenOptions,
+    os::{fd::OwnedFd, unix::fs::OpenOptionsExt as _},
+    path::{Path, PathBuf},
 };
 
 use bitflags::bitflags;
@@ -109,7 +110,6 @@ impl GpuConfigBuilder {
     pub fn build(self) -> Result<GpuConfig, GpuConfigError> {
         let flags = self.flags.unwrap_or_default();
         let capset = self.capset.unwrap_or(GpuCapset::CROSS_DOMAIN);
-
 
         let gpu_device_fd = if let Some(gpu_device) = self.gpu_device {
             // Open DRM device with the same flags virglrenderer uses for GBM:

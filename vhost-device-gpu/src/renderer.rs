@@ -3,38 +3,17 @@
 // SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
 
 use rutabaga_gfx::RutabagaFence;
-use vhost::vhost_user::gpu_message::{VhostUserGpuCursorPos, VhostUserGpuEdidRequest};
-use vm_memory::{GuestAddress, GuestMemoryMmap, VolatileSlice};
+use vm_memory::{GuestAddress, GuestMemoryMmap};
 use vmm_sys_util::eventfd::EventFd;
 
 use crate::{
-    gpu_types::{ResourceCreate3d, Transfer3DDesc, VirtioGpuRing},
-    protocol::{virtio_gpu_rect, VirtioGpuResult},
+    gpu_types::VirtioGpuRing,
+    protocol::VirtioGpuResult,
 };
 
 /// Trait defining the interface for GPU renderers.
 pub trait Renderer: Send + Sync {
-    fn resource_create_3d(&mut self, resource_id: u32, req: ResourceCreate3d) -> VirtioGpuResult;
     fn unref_resource(&mut self, resource_id: u32) -> VirtioGpuResult;
-    fn transfer_write(
-        &mut self,
-        ctx_id: u32,
-        resource_id: u32,
-        req: Transfer3DDesc,
-    ) -> VirtioGpuResult;
-    fn transfer_write_2d(
-        &mut self,
-        ctx_id: u32,
-        resource_id: u32,
-        req: Transfer3DDesc,
-    ) -> VirtioGpuResult;
-    fn transfer_read(
-        &mut self,
-        ctx_id: u32,
-        resource_id: u32,
-        req: Transfer3DDesc,
-        buf: Option<VolatileSlice>,
-    ) -> VirtioGpuResult;
     fn attach_backing(
         &mut self,
         resource_id: u32,
@@ -42,14 +21,6 @@ pub trait Renderer: Send + Sync {
         vecs: Vec<(GuestAddress, usize)>,
     ) -> VirtioGpuResult;
     fn detach_backing(&mut self, resource_id: u32) -> VirtioGpuResult;
-    fn update_cursor(
-        &mut self,
-        resource_id: u32,
-        cursor_pos: VhostUserGpuCursorPos,
-        hot_x: u32,
-        hot_y: u32,
-    ) -> VirtioGpuResult;
-    fn move_cursor(&mut self, resource_id: u32, cursor: VhostUserGpuCursorPos) -> VirtioGpuResult;
     fn resource_assign_uuid(&self, resource_id: u32) -> VirtioGpuResult;
     fn get_capset_info(&self, index: u32) -> VirtioGpuResult;
     fn get_capset(&self, capset_id: u32, version: u32) -> VirtioGpuResult;
@@ -79,15 +50,6 @@ pub trait Renderer: Send + Sync {
     fn get_event_poll_fd(&self) -> Option<EventFd>;
     fn event_poll(&self);
     fn force_ctx_0(&self);
-    fn display_info(&self) -> VirtioGpuResult;
-    fn get_edid(&self, edid_req: VhostUserGpuEdidRequest) -> VirtioGpuResult;
-    fn set_scanout(
-        &mut self,
-        scanout_id: u32,
-        resource_id: u32,
-        rect: virtio_gpu_rect,
-    ) -> VirtioGpuResult;
-    fn flush_resource(&mut self, resource_id: u32, rect: virtio_gpu_rect) -> VirtioGpuResult;
     fn resource_create_blob(
         &mut self,
         ctx_id: u32,

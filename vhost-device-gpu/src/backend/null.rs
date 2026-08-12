@@ -5,16 +5,13 @@
 
 use log::trace;
 use rutabaga_gfx::RutabagaFence;
-use vhost::vhost_user::{
-    gpu_message::{VhostUserGpuCursorPos, VhostUserGpuEdidRequest},
-    GpuBackend,
-};
-use vm_memory::{GuestAddress, GuestMemoryMmap, VolatileSlice};
+use vhost::vhost_user::GpuBackend;
+use vm_memory::{GuestAddress, GuestMemoryMmap};
 use vmm_sys_util::eventfd::EventFd;
 
 use crate::{
-    gpu_types::{ResourceCreate3d, Transfer3DDesc, VirtioGpuRing},
-    protocol::{virtio_gpu_rect, GpuResponse, VirtioGpuResult},
+    gpu_types::VirtioGpuRing,
+    protocol::{GpuResponse, VirtioGpuResult},
     renderer::Renderer,
     GpuConfig,
 };
@@ -37,48 +34,8 @@ impl NullAdapter {
 }
 
 impl Renderer for NullAdapter {
-    fn resource_create_3d(
-        &mut self,
-        _resource_id: u32,
-        _args: ResourceCreate3d,
-    ) -> VirtioGpuResult {
-        trace!("NullAdapter::resource_create_3d - no-op");
-        Ok(GpuResponse::OkNoData)
-    }
-
     fn unref_resource(&mut self, _resource_id: u32) -> VirtioGpuResult {
         trace!("NullAdapter::unref_resource - no-op");
-        Ok(GpuResponse::OkNoData)
-    }
-
-    fn transfer_write(
-        &mut self,
-        _ctx_id: u32,
-        _resource_id: u32,
-        _transfer: Transfer3DDesc,
-    ) -> VirtioGpuResult {
-        trace!("NullAdapter::transfer_write - no-op");
-        Ok(GpuResponse::OkNoData)
-    }
-
-    fn transfer_write_2d(
-        &mut self,
-        _ctx_id: u32,
-        _resource_id: u32,
-        _transfer: Transfer3DDesc,
-    ) -> VirtioGpuResult {
-        trace!("NullAdapter::transfer_write_2d - no-op");
-        Ok(GpuResponse::OkNoData)
-    }
-
-    fn transfer_read(
-        &mut self,
-        _ctx_id: u32,
-        _resource_id: u32,
-        _transfer: Transfer3DDesc,
-        _buf: Option<VolatileSlice>,
-    ) -> VirtioGpuResult {
-        trace!("NullAdapter::transfer_read - no-op");
         Ok(GpuResponse::OkNoData)
     }
 
@@ -94,26 +51,6 @@ impl Renderer for NullAdapter {
 
     fn detach_backing(&mut self, _resource_id: u32) -> VirtioGpuResult {
         trace!("NullAdapter::detach_backing - no-op");
-        Ok(GpuResponse::OkNoData)
-    }
-
-    fn update_cursor(
-        &mut self,
-        _resource_id: u32,
-        _cursor_pos: VhostUserGpuCursorPos,
-        _hot_x: u32,
-        _hot_y: u32,
-    ) -> VirtioGpuResult {
-        trace!("NullAdapter::update_cursor - no-op");
-        Ok(GpuResponse::OkNoData)
-    }
-
-    fn move_cursor(
-        &mut self,
-        _resource_id: u32,
-        _cursor: VhostUserGpuCursorPos,
-    ) -> VirtioGpuResult {
-        trace!("NullAdapter::move_cursor - no-op");
         Ok(GpuResponse::OkNoData)
     }
 
@@ -196,31 +133,6 @@ impl Renderer for NullAdapter {
         trace!("NullAdapter::force_ctx_0 - no-op");
     }
 
-    fn display_info(&self) -> VirtioGpuResult {
-        trace!("NullAdapter::display_info - no-op");
-        Ok(GpuResponse::OkNoData)
-    }
-
-    fn get_edid(&self, _edid_req: VhostUserGpuEdidRequest) -> VirtioGpuResult {
-        trace!("NullAdapter::get_edid - no-op");
-        Ok(GpuResponse::OkNoData)
-    }
-
-    fn set_scanout(
-        &mut self,
-        _scanout_id: u32,
-        _resource_id: u32,
-        _rect: virtio_gpu_rect,
-    ) -> VirtioGpuResult {
-        trace!("NullAdapter::set_scanout - no-op");
-        Ok(GpuResponse::OkNoData)
-    }
-
-    fn flush_resource(&mut self, _resource_id: u32, _rect: virtio_gpu_rect) -> VirtioGpuResult {
-        trace!("NullAdapter::flush_resource - no-op");
-        Ok(GpuResponse::OkNoData)
-    }
-
     fn resource_create_blob(
         &mut self,
         _ctx_id: u32,
@@ -277,57 +189,6 @@ mod tests {
     }
 
     #[test]
-    fn test_null_adapter_resource_operations() {
-        let mut adapter = create_null_adapter();
-
-        // Verify resource creation returns success without doing anything
-        let resource_create = ResourceCreate3d {
-            target: 2,
-            format: 1,
-            bind: 1,
-            width: 640,
-            height: 480,
-            depth: 1,
-            array_size: 1,
-            last_level: 0,
-            nr_samples: 0,
-            flags: 0,
-        };
-        let result = adapter.resource_create_3d(1, resource_create);
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-
-        // Verify unreferencing a resource succeeds
-        let result = adapter.unref_resource(1);
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-
-        // Verify attaching and detaching backing memory succeeds
-        let mem = GuestMemoryMmap::<()>::from_ranges(&[(GuestAddress(0), 0x1000)]).unwrap();
-        let result = adapter.attach_backing(1, &mem, vec![]);
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-
-        let result = adapter.detach_backing(1);
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-    }
-
-    #[test]
-    fn test_null_adapter_transfer_operations() {
-        let mut adapter = create_null_adapter();
-        let transfer = Transfer3DDesc::new_2d(0, 0, 640, 480, 0);
-
-        // Verify 3D transfer write succeeds
-        let result = adapter.transfer_write(0, 1, transfer);
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-
-        // Verify 2D transfer write succeeds
-        let result = adapter.transfer_write_2d(0, 1, transfer);
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-
-        // Verify transfer read succeeds
-        let result = adapter.transfer_read(0, 1, transfer, None);
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-    }
-
-    #[test]
     fn test_null_adapter_context_operations() {
         let mut adapter = create_null_adapter();
 
@@ -345,45 +206,6 @@ mod tests {
 
         // Verify context destruction succeeds
         let result = adapter.destroy_context(1);
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-    }
-
-    #[test]
-    fn test_null_adapter_display_operations() {
-        let mut adapter = create_null_adapter();
-
-        // Verify getting display info succeeds
-        let result = adapter.display_info();
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-
-        // Verify getting EDID info succeeds
-        let result = adapter.get_edid(VhostUserGpuEdidRequest { scanout_id: 0 });
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-
-        // Verify setting scanout succeeds
-        let result = adapter.set_scanout(0, 1, virtio_gpu_rect::default());
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-
-        // Verify flushing a resource succeeds
-        let result = adapter.flush_resource(1, virtio_gpu_rect::default());
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-    }
-
-    #[test]
-    fn test_null_adapter_cursor_operations() {
-        let mut adapter = create_null_adapter();
-        let cursor_pos = VhostUserGpuCursorPos {
-            scanout_id: 0,
-            x: 0,
-            y: 0,
-        };
-
-        // Verify updating cursor succeeds
-        let result = adapter.update_cursor(1, cursor_pos, 0, 0);
-        assert!(matches!(result, Ok(GpuResponse::OkNoData)));
-
-        // Verify moving cursor succeeds
-        let result = adapter.move_cursor(1, cursor_pos);
         assert!(matches!(result, Ok(GpuResponse::OkNoData)));
     }
 
