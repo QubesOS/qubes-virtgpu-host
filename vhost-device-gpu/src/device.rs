@@ -6,9 +6,8 @@
 
 /// Helper macro to manage the thread-local lazy initialization of GPU adapters.
 ///
-/// This macro ensures that a GPU backend adapter (e.g., Gfxstream or Virgl) is
-/// instantiated only once per thread when the first event arrives (`lazy
-/// initialization`).
+/// This macro ensures that a GPU backend is instantiated only once per thread
+/// when the first event arrives (`lazy initialization`).
 macro_rules! handle_adapter {
     ($adapter_type:ty, $tls_name:ident, $new_adapter:expr, $self:expr, $device_event:expr, $vrings:expr) => {{
         thread_local! {
@@ -73,15 +72,12 @@ use vmm_sys_util::{
 };
 
 use crate::{
-    backend::null::NullAdapter,
     gpu_types::VirtioGpuRing,
     protocol::{
-        virtio_gpu_ctrl_hdr, virtio_gpu_ctx_create, GpuCommand,
-        GpuCommandDecodeError,
+        virtio_gpu_ctrl_hdr, virtio_gpu_ctx_create, GpuCommand, GpuCommandDecodeError,
         GpuResponse::{ErrInvalidParameter, ErrUnspec},
         GpuResponseEncodeError, VirtioGpuConfig, VirtioGpuResult, CONTROL_QUEUE, CURSOR_QUEUE,
-        NUM_QUEUES, POLL_EVENT, QUEUE_SIZE, VIRTIO_GPU_FLAG_FENCE,
-        VIRTIO_GPU_FLAG_INFO_RING_IDX, VIRTIO_GPU_MAX_SCANOUTS,
+        NUM_QUEUES, POLL_EVENT, QUEUE_SIZE, VIRTIO_GPU_FLAG_FENCE, VIRTIO_GPU_FLAG_INFO_RING_IDX,
     },
     renderer::Renderer,
     GpuConfig,
@@ -163,7 +159,7 @@ impl VhostUserGpuBackend {
             virtio_cfg: VirtioGpuConfig {
                 events_read: 0.into(),
                 events_clear: 0.into(),
-                num_scanouts: Le32::from(VIRTIO_GPU_MAX_SCANOUTS),
+                num_scanouts: Le32::from(0),
                 num_capsets: Le32::from(gpu_config.capsets().num_capsets()),
             },
             event_idx_enabled: false,
@@ -199,7 +195,7 @@ impl VhostUserGpuBackend {
 
 impl VhostUserGpuBackendInner {
     fn process_gpu_command(
-        renderer: &mut dyn Renderer,
+        renderer: &mut Renderer,
         mem: &GuestMemoryMmap,
         hdr: virtio_gpu_ctrl_hdr,
         cmd: GpuCommand,
@@ -305,7 +301,7 @@ impl VhostUserGpuBackendInner {
     }
 
     fn handle_ctx_create(
-        renderer: &mut dyn Renderer,
+        renderer: &mut Renderer,
         hdr: virtio_gpu_ctrl_hdr,
         req: virtio_gpu_ctx_create,
     ) -> VirtioGpuResult {
@@ -319,7 +315,7 @@ impl VhostUserGpuBackendInner {
 
     fn process_queue_chain(
         &self,
-        renderer: &mut dyn Renderer,
+        renderer: &mut Renderer,
         vring: &VringRwLock,
         head_index: u16,
         reader: &mut Reader,
@@ -418,7 +414,7 @@ impl VhostUserGpuBackendInner {
     }
 
     /// Process the requests in the vring and dispatch replies
-    fn process_queue(&self, renderer: &mut dyn Renderer, vring: &VringRwLock) -> Result<()> {
+    fn process_queue(&self, renderer: &mut Renderer, vring: &VringRwLock) -> Result<()> {
         let mem = self.mem.as_ref().unwrap().memory().into_inner();
         let desc_chains: Vec<_> = vring
             .get_mut()
@@ -460,7 +456,7 @@ impl VhostUserGpuBackendInner {
     fn handle_event(
         &self,
         device_event: u16,
-        renderer: &mut dyn Renderer,
+        renderer: &mut Renderer,
         vrings: &[VringRwLock],
     ) -> IoResult<()> {
         match device_event {
@@ -527,14 +523,10 @@ impl VhostUserGpuBackendInner {
         }
 
         handle_adapter!(
-            NullAdapter,
+            Renderer,
             TLS_NULL,
-            |control_vring, gpu_backend| -> io::Result<NullAdapter> {
-                Ok(NullAdapter::new(
-                    control_vring,
-                    &self.gpu_config,
-                    gpu_backend,
-                ))
+            |control_vring, gpu_backend| -> io::Result<Renderer> {
+                Ok(Renderer::new(control_vring, &self.gpu_config, gpu_backend))
             },
             self,
             device_event,

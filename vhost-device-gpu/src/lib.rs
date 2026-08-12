@@ -10,11 +10,9 @@
     clippy::must_use_candidate
 )]
 
-pub mod backend;
 pub mod device;
-pub mod protocol;
-// Module for the common renderer trait
 pub mod gpu_types;
+pub mod protocol;
 pub mod renderer;
 
 use std::{
