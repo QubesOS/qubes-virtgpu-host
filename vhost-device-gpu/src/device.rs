@@ -60,7 +60,7 @@ use virtio_bindings::{
     },
     virtio_gpu::{
         VIRTIO_GPU_F_CONTEXT_INIT, VIRTIO_GPU_F_EDID, VIRTIO_GPU_F_RESOURCE_BLOB,
-        VIRTIO_GPU_F_RESOURCE_UUID, VIRTIO_GPU_F_VIRGL,
+        VIRTIO_GPU_F_VIRGL,
     },
 };
 use virtio_queue::{QueueOwnedT, Reader, Writer};
@@ -75,10 +75,9 @@ use crate::{
     gpu_types::VirtioGpuRing,
     protocol::{
         virtio_gpu_ctrl_hdr, virtio_gpu_ctx_create, virtio_gpu_resource_create_blob, GpuCommand,
-        GpuCommandDecodeError,
-        GpuResponse::{ErrInvalidParameter, ErrUnspec},
-        GpuResponseEncodeError, VirtioGpuConfig, VirtioGpuResult, CONTROL_QUEUE, CURSOR_QUEUE,
-        NUM_QUEUES, POLL_EVENT, QUEUE_SIZE, VIRTIO_GPU_FLAG_FENCE, VIRTIO_GPU_FLAG_INFO_RING_IDX,
+        GpuCommandDecodeError, GpuResponse::ErrUnspec, GpuResponseEncodeError, VirtioGpuConfig,
+        VirtioGpuResult, CONTROL_QUEUE, CURSOR_QUEUE, NUM_QUEUES, POLL_EVENT, QUEUE_SIZE,
+        VIRTIO_GPU_FLAG_FENCE, VIRTIO_GPU_FLAG_INFO_RING_IDX,
     },
     renderer::Renderer,
     GpuConfig,
@@ -202,7 +201,7 @@ impl VhostUserGpuBackendInner {
         mem: &GuestMemoryMmap,
         hdr: virtio_gpu_ctrl_hdr,
         cmd: GpuCommand,
-        acked_features: u64,
+        _acked_features: u64,
     ) -> VirtioGpuResult {
         renderer.force_ctx_0();
         debug!("process_gpu_command: {cmd:?}");
@@ -246,15 +245,9 @@ impl VhostUserGpuBackendInner {
                 warn!("virtio_gpu: GpuCommand::MoveCursor unimplemented");
                 return Err(ErrUnspec);
             }
-            GpuCommand::ResourceAssignUuid(req) => {
-                if (acked_features & (1 << VIRTIO_GPU_F_RESOURCE_UUID)) == 0 {
-                    warn!(
-                        "VIRTIO_GPU_CMD_RESOURCE_ASSIGN_UUID command received but \
-                         VIRTIO_GPU_F_RESOURCE_UUID feature not negotiated"
-                    );
-                    return Err(ErrInvalidParameter);
-                }
-                renderer.resource_assign_uuid(req.resource_id.into())
+            GpuCommand::ResourceAssignUuid(_) => {
+                warn!("virtio_gpu: GpuCommand::ResourceAssignUuid unimplemented");
+                return Err(ErrUnspec);
             }
             GpuCommand::GetCapsetInfo(req) => renderer.get_capset_info(req.capset_index.into()),
             GpuCommand::GetCapset(req) => {
@@ -586,7 +579,6 @@ impl VhostUserBackend for VhostUserGpuBackend {
             | (1 << VIRTIO_RING_F_EVENT_IDX)
             | (1 << VIRTIO_GPU_F_VIRGL)
             | (1 << VIRTIO_GPU_F_RESOURCE_BLOB)
-            | (1 << VIRTIO_GPU_F_RESOURCE_UUID)
             | (1 << VIRTIO_GPU_F_CONTEXT_INIT)
             | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits();
 

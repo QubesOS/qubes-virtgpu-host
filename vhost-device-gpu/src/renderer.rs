@@ -209,23 +209,6 @@ impl Renderer {
         Ok(OkNoData)
     }
 
-    pub fn resource_assign_uuid(&self, resource_id: u32) -> VirtioGpuResult {
-        if !self.resources.contains_key(&resource_id) {
-            return Err(ErrInvalidResourceId);
-        }
-
-        // XXX: copied from libkrun.. probably unnecessarily
-
-        // TODO(stevensd): use real uuids once the virtio wayland protocol is updated to
-        // handle more than 32 bits. For now, the virtwl driver knows that the uuid is
-        // actually just the resource id.
-        let mut uuid: [u8; 16] = [0; 16];
-        for (idx, byte) in resource_id.to_be_bytes().iter().enumerate() {
-            uuid[12 + idx] = *byte;
-        }
-        Ok(OkResourceUuid { uuid })
-    }
-
     pub fn get_capset_info(&self, index: u32) -> VirtioGpuResult {
         let (capset_id, version, size) = self.rutabaga.get_capset_info(index)?;
         Ok(OkCapsetInfo {

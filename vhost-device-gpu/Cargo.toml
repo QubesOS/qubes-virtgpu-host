@@ -30,7 +30,6 @@ virtio-queue = { workspace = true }
 vm-memory = { workspace = true }
 vmm-sys-util = { workspace = true }
 bitflags = "2.11.1"
-uuid = { version = "1.23", features = ["v4"] }
 
 [dev-dependencies]
 assert_matches = "1.5"
