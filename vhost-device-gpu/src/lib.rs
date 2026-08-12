@@ -157,7 +157,7 @@ pub fn start_backend(socket_path: &Path, config: GpuConfig) -> Result<(), StartE
     let backend = VhostUserGpuBackend::new(config).map_err(StartError::CouldNotCreateBackend)?;
 
     let mut daemon = VhostUserDaemon::new(
-        "vhost-device-gpu-backend".to_string(),
+        "qubes-virtgpu-host".to_string(),
         backend.clone(),
         GuestMemoryAtomic::new(GuestMemoryMmap::new()),
     )

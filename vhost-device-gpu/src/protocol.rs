@@ -1,5 +1,6 @@
-// Copyright 2024 Red Hat Inc
 // Copyright 2019 The ChromiumOS Authors
+// Copyright 2024 Red Hat Inc
+// Copyright 2026 Invisible Things Lab
 //
 // SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
 

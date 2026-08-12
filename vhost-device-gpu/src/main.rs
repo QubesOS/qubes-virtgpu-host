@@ -1,6 +1,7 @@
 // VIRTIO GPU Emulation via vhost-user
 //
 // Copyright 2024 Red Hat Inc
+// Copyright 2026 Invisible Things Lab
 //
 // SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
 
@@ -8,7 +9,7 @@ use std::{path::PathBuf, process::exit};
 
 use clap::{Parser, ValueEnum};
 use log::error;
-use vhost_device_gpu::{start_backend, GpuCapset, GpuConfig, GpuConfigBuilder, GpuConfigError};
+use qubes_virtgpu_host::{start_backend, GpuCapset, GpuConfig, GpuConfigBuilder, GpuConfigError};
 
 #[derive(ValueEnum, Debug, Copy, Clone, Eq, PartialEq)]
 #[repr(u64)]

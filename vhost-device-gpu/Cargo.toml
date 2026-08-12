@@ -1,10 +1,9 @@
 [package]
-name = "vhost-device-gpu"
-version = "0.2.0"
-authors = ["Dorinda Bassey <dbassey@redhat.com>", "Matej Hrica <mhrica@redhat.com>"]
+name = "qubes-virtgpu-host"
+version = "0.0.0"
+authors = ["Val Packett <val@invisiblethingslab.com>", "Dorinda Bassey <dbassey@redhat.com>", "Matej Hrica <mhrica@redhat.com>"]
 description = "A virtio-gpu device using the vhost-user protocol."
-repository = "https://github.com/rust-vmm/vhost-device"
-readme = "README.md"
+repository = "https://github.com/QubesOS/qubes-virtgpu-host"
 keywords = ["gpu", "vhost", "vhost-user", "virtio"]
 categories = ["multimedia::video", "virtualization"]
 license = "Apache-2.0 OR BSD-3-Clause"
