@@ -32,4 +32,4 @@ crosvm run --vhost-user gpu,max-queue-size=1024,socket=/tmp/gpu.sock # ...
 
 ## License
 
-`qubes-virtgpu-host` is available under a dual MIT/Apache-2 license.
+`qubes-virtgpu-host` is available under a dual BSD-3-Clause/Apache-2 license.
