@@ -253,7 +253,7 @@ mod tests {
     use vm_memory::{GuestAddress, GuestMemoryAtomic, GuestMemoryMmap};
 
     use super::*;
-    use crate::{GpuConfigBuilder, GpuFlags, GpuMode};
+    use crate::{GpuConfigBuilder, GpuFlags};
 
     fn create_null_adapter() -> NullAdapter {
         let (_, backend) = UnixStream::pair().unwrap();
@@ -263,7 +263,6 @@ mod tests {
         );
         let vring = VringRwLock::new(mem, 0x100).unwrap();
         let config = GpuConfigBuilder::default()
-            .set_gpu_mode(GpuMode::Null)
             .set_flags(GpuFlags::default())
             .build()
             .unwrap();

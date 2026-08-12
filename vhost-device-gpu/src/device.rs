@@ -73,10 +73,6 @@ use vmm_sys_util::{
     eventfd::EventFd,
 };
 
-#[cfg(feature = "backend-gfxstream")]
-use crate::backend::gfxstream::GfxstreamAdapter;
-#[cfg(feature = "backend-virgl")]
-use crate::backend::virgl::VirglRendererAdapter;
 use crate::{
     backend::null::NullAdapter,
     gpu_types::{ResourceCreate3d, Transfer3DDesc, VirtioGpuRing},
@@ -91,7 +87,7 @@ use crate::{
         VIRTIO_GPU_FLAG_INFO_RING_IDX, VIRTIO_GPU_MAX_SCANOUTS, VIRTIO_GPU_TEXTURE_2D,
     },
     renderer::Renderer,
-    GpuConfig, GpuMode,
+    GpuConfig,
 };
 
 type Result<T> = std::result::Result<T, Error>;
@@ -159,8 +155,7 @@ pub struct VhostUserGpuBackend {
 impl VhostUserGpuBackend {
     pub fn new(gpu_config: GpuConfig) -> Result<Arc<Self>> {
         info!(
-            "GpuBackend using mode {} (capsets: '{}'), flags: {:?}",
-            gpu_config.gpu_mode(),
+            "GpuBackend using capsets: '{}', flags: {:?}",
             gpu_config.capsets(),
             gpu_config.flags()
         );
@@ -634,50 +629,20 @@ impl VhostUserGpuBackendInner {
             return Err(Error::HandleEventNotEpollIn.into());
         }
 
-        match self.gpu_config.gpu_mode() {
-            #[cfg(feature = "backend-gfxstream")]
-            GpuMode::Gfxstream => handle_adapter!(
-                GfxstreamAdapter,
-                TLS_GFXSTREAM,
-                |control_vring, gpu_backend| -> io::Result<GfxstreamAdapter> {
-                    Ok(GfxstreamAdapter::new(
-                        control_vring,
-                        &self.gpu_config,
-                        gpu_backend,
-                    ))
-                },
-                self,
-                device_event,
-                vrings
-            ),
-
-            #[cfg(feature = "backend-virgl")]
-            GpuMode::VirglRenderer => handle_adapter!(
-                VirglRendererAdapter,
-                TLS_VIRGL,
-                |control_vring, gpu_backend| {
-                    VirglRendererAdapter::new(control_vring, &self.gpu_config, gpu_backend)
-                },
-                self,
-                device_event,
-                vrings
-            ),
-
-            GpuMode::Null => handle_adapter!(
-                NullAdapter,
-                TLS_NULL,
-                |control_vring, gpu_backend| -> io::Result<NullAdapter> {
-                    Ok(NullAdapter::new(
-                        control_vring,
-                        &self.gpu_config,
-                        gpu_backend,
-                    ))
-                },
-                self,
-                device_event,
-                vrings
-            ),
-        }
+        handle_adapter!(
+            NullAdapter,
+            TLS_NULL,
+            |control_vring, gpu_backend| -> io::Result<NullAdapter> {
+                Ok(NullAdapter::new(
+                    control_vring,
+                    &self.gpu_config,
+                    gpu_backend,
+                ))
+            },
+            self,
+            device_event,
+            vrings
+        )
     }
 
     fn get_config(&self, offset: u32, size: u32) -> Vec<u8> {
@@ -828,7 +793,6 @@ mod tests {
 
     use super::*;
     use crate::{
-        backend::virgl::VirglRendererAdapter,
         gpu_types::{ResourceCreate3d, Transfer3DDesc, VirtioGpuRing},
         protocol::{
             virtio_gpu_ctrl_hdr, virtio_gpu_ctx_create, virtio_gpu_ctx_destroy,
@@ -838,18 +802,18 @@ mod tests {
             virtio_gpu_resource_detach_backing, virtio_gpu_resource_flush,
             virtio_gpu_resource_unref, virtio_gpu_set_scanout,
             GpuResponse::{self, OkCapset, OkCapsetInfo, OkDisplayInfo, OkEdid, OkNoData},
-            VIRTIO_GPU_BIND_RENDER_TARGET, VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE,
+            VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE,
             VIRTIO_GPU_CMD_CTX_CREATE, VIRTIO_GPU_CMD_CTX_DESTROY,
             VIRTIO_GPU_CMD_CTX_DETACH_RESOURCE, VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING,
             VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, VIRTIO_GPU_CMD_RESOURCE_DETACH_BACKING,
             VIRTIO_GPU_CMD_RESOURCE_FLUSH, VIRTIO_GPU_CMD_SET_SCANOUT,
             VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D, VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D,
             VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D, VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM,
-            VIRTIO_GPU_RESP_ERR_UNSPEC, VIRTIO_GPU_RESP_OK_NODATA, VIRTIO_GPU_TEXTURE_2D,
+            VIRTIO_GPU_RESP_ERR_UNSPEC, VIRTIO_GPU_RESP_OK_NODATA,
         },
         renderer::Renderer,
         testutils::{create_vring, TestingDescChainArgs},
-        GpuCapset, GpuConfigBuilder, GpuFlags, GpuMode,
+        GpuCapset, GpuConfigBuilder, GpuFlags,
     };
 
     // Create a mock for the Renderer trait
@@ -939,8 +903,7 @@ mod tests {
 
     fn init() -> (Arc<VhostUserGpuBackend>, GuestMemoryAtomic<GuestMemoryMmap>) {
         let config = GpuConfigBuilder::default()
-            .set_gpu_mode(GpuMode::VirglRenderer)
-            .set_capset(GpuCapset::VIRGL | GpuCapset::VIRGL2)
+            .set_capset(GpuCapset::CROSS_DOMAIN)
             .set_flags(GpuFlags::default())
             .build()
             .unwrap();
@@ -1458,48 +1421,10 @@ mod tests {
         assert_eq!(backend.features() & (1 << VIRTIO_GPU_F_EDID), 0);
     }
 
-    #[cfg(feature = "backend-virgl")]
-    #[test]
-    fn test_resource_uuid_assignment() {
-        let (_, mem) = init();
-        let config = GpuConfigBuilder::default()
-            .set_gpu_mode(GpuMode::VirglRenderer)
-            .set_capset(GpuCapset::VIRGL)
-            .set_flags(GpuFlags::default())
-            .build()
-            .unwrap();
-
-        let (control_vring, _, _) = create_control_vring(&mem, &[]);
-        let mut adapter = VirglRendererAdapter::new(&control_vring, &config, None).unwrap();
-
-        let resource_id = 42;
-        let create_req = ResourceCreate3d {
-            target: VIRTIO_GPU_TEXTURE_2D,
-            format: VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM,
-            bind: VIRTIO_GPU_BIND_RENDER_TARGET,
-            width: 1024,
-            height: 768,
-            depth: 1,
-            array_size: 0,
-            last_level: 0,
-            nr_samples: 0,
-            flags: 0,
-        };
-        adapter.resource_create_3d(resource_id, create_req).unwrap();
-
-        let uuid = match adapter.resource_assign_uuid(resource_id).unwrap() {
-            GpuResponse::OkResourceUuid { uuid } => uuid,
-            other => panic!("Expected OkResourceUuid, got {:?}", other),
-        };
-
-        assert_ne!(uuid, [0u8; 16], "UUID should not be all zeros");
-    }
-
     rusty_fork_test! {
         #[test]
         fn test_verify_backend() {
             let gpu_config = GpuConfigBuilder::default()
-                .set_gpu_mode(GpuMode::VirglRenderer)
                 .set_flags(GpuFlags::default())
                 .build()
                 .unwrap();
