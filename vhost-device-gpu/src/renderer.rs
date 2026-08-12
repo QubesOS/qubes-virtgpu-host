@@ -9,24 +9,38 @@ use std::{
     collections::BTreeMap,
     env,
     ffi::c_void,
-    os::fd::FromRawFd as _,
+    os::fd::{AsFd as _, FromRawFd as _},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 
-use log::debug;
+use log::{debug, error, warn};
 use rutabaga_gfx::{
     Rutabaga, RutabagaBuilder, RutabagaFence, RutabagaFenceHandler, RutabagaIntoRawDescriptor as _,
-    RutabagaIovec, RutabagaPath, RUTABAGA_PATH_TYPE_WAYLAND,
+    RutabagaIovec, RutabagaPath, RUTABAGA_HANDLE_TYPE_MEM_DMABUF, RUTABAGA_MAP_ACCESS_MASK,
+    RUTABAGA_MAP_ACCESS_READ, RUTABAGA_MAP_ACCESS_RW, RUTABAGA_MAP_ACCESS_WRITE,
+    RUTABAGA_MAP_CACHE_MASK, RUTABAGA_PATH_TYPE_WAYLAND,
 };
-use vhost::vhost_user::GpuBackend;
+use vhost::vhost_user::{
+    message::{VhostUserMMap, VhostUserMMapFlags},
+    Backend, VhostUserFrontendReqHandler,
+};
 use vhost_user_backend::{VringRwLock, VringT as _};
+use virtio_bindings::virtio_gpu::{
+    virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE, VIRTIO_GPU_BLOB_MEM_HOST3D,
+};
 use vm_memory::{GuestAddress, GuestMemoryBackend as _, GuestMemoryMmap};
 use vmm_sys_util::eventfd::EventFd;
 
+pub const RUTABAGA_HANDLE_TYPE_MEM_SHM: u32 = 0x0004; // XXX: not reexported
+
 use crate::{
     gpu_types::{FenceDescriptor, FenceState, VirtioGpuRing},
-    protocol::{GpuResponse::*, VirtioGpuResult, VIRTIO_GPU_FLAG_INFO_RING_IDX},
+    protocol::{
+        GpuResponse::{self, *},
+        GpuResponsePlaneInfo, VirtioGpuResult, VIRTIO_GPU_BLOB_FLAG_CREATE_GUEST_HANDLE,
+        VIRTIO_GPU_FLAG_INFO_RING_IDX,
+    },
     GpuConfig,
 };
 
@@ -111,6 +125,7 @@ fn sglist_to_rutabaga_iovecs(
 
 #[derive(Copy, Clone)]
 struct VirtioGpuResource {
+    #[allow(dead_code)]
     id: u32,
     size: u64,
     shmem_offset: Option<u64>,
@@ -118,16 +133,13 @@ struct VirtioGpuResource {
 
 pub struct Renderer {
     rutabaga: Rutabaga,
+    backend: Backend,
     resources: BTreeMap<u32, VirtioGpuResource>,
     fence_state: Arc<Mutex<FenceState>>,
 }
 
 impl Renderer {
-    pub fn new(
-        queue_ctl: &VringRwLock,
-        gpu_config: &GpuConfig,
-        _gpu_backend: Option<GpuBackend>, // horrible name, this means *DISPLAY* scanout backend, to pass virtual monitor output to
-    ) -> Self {
+    pub fn new(queue_ctl: &VringRwLock, gpu_config: &GpuConfig, backend: Backend) -> Self {
         // TODO: more paths, more configurability
 
         let xdg_runtime_dir = match env::var("XDG_RUNTIME_DIR") {
@@ -165,6 +177,7 @@ impl Renderer {
 
         Self {
             rutabaga,
+            backend,
             resources: BTreeMap::new(),
             fence_state,
         }
@@ -175,11 +188,6 @@ impl Renderer {
             .resources
             .remove(&resource_id)
             .ok_or(ErrInvalidResourceId)?;
-
-        // XXX
-        // if resource.rutabaga_external_mapping {
-        self.rutabaga.unmap(resource_id)?;
-        // }
 
         self.rutabaga.unref_resource(resource_id)?;
         Ok(OkNoData)
@@ -206,7 +214,7 @@ impl Renderer {
             return Err(ErrInvalidResourceId);
         }
 
-        // XXX: copied from libkrun.. is this used?
+        // XXX: copied from libkrun.. probably unnecessarily
 
         // TODO(stevensd): use real uuids once the virtio wayland protocol is updated to
         // handle more than 32 bits. For now, the virtwl driver knows that the uuid is
@@ -314,6 +322,26 @@ impl Renderer {
         self.rutabaga.force_ctx_0();
     }
 
+    fn result_from_query(&mut self, resource_id: u32) -> GpuResponse {
+        match self.rutabaga.resource3d_info(resource_id) {
+            Ok(query) => {
+                let mut plane_info = Vec::with_capacity(4);
+                for plane_index in 0..4 {
+                    plane_info.push(GpuResponsePlaneInfo {
+                        stride: query.strides[plane_index],
+                        offset: query.offsets[plane_index],
+                    });
+                }
+                let format_modifier = query.modifier;
+                OkResourcePlaneInfo {
+                    format_modifier,
+                    plane_info,
+                }
+            }
+            Err(_) => OkNoData,
+        }
+    }
+
     pub fn resource_create_blob(
         &mut self,
         ctx_id: u32,
@@ -325,14 +353,111 @@ impl Renderer {
         vecs: Vec<(GuestAddress, usize)>,
         mem: &GuestMemoryMmap,
     ) -> VirtioGpuResult {
-        todo!();
+        let mut rutabaga_iovecs = None;
+
+        if blob_flags & VIRTIO_GPU_BLOB_FLAG_CREATE_GUEST_HANDLE != 0 {
+            todo!("GUEST_HANDLE unimplemented");
+        } else if blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D {
+            rutabaga_iovecs =
+                Some(sglist_to_rutabaga_iovecs(&vecs[..], mem).map_err(|_| ErrUnspec)?);
+        }
+
+        self.rutabaga.resource_create_blob(
+            ctx_id,
+            resource_id,
+            rutabaga_gfx::ResourceCreateBlob {
+                blob_mem,
+                blob_flags,
+                blob_id,
+                size,
+            },
+            rutabaga_iovecs,
+            None,
+        )?;
+
+        let resource = VirtioGpuResource {
+            id: resource_id,
+            size,
+            shmem_offset: None,
+        };
+
+        // Rely on rutabaga to check for duplicate resource ids.
+        self.resources.insert(resource_id, resource);
+        Ok(self.result_from_query(resource_id))
     }
 
     pub fn resource_map_blob(&mut self, resource_id: u32, offset: u64) -> VirtioGpuResult {
-        todo!();
+        let resource = self
+            .resources
+            .get_mut(&resource_id)
+            .ok_or(ErrInvalidResourceId)?;
+
+        let map_info = self.rutabaga.map_info(resource_id).map_err(|_| ErrUnspec)?;
+
+        let prot = match map_info & RUTABAGA_MAP_ACCESS_MASK {
+            RUTABAGA_MAP_ACCESS_READ => VhostUserMMapFlags::empty(),
+            RUTABAGA_MAP_ACCESS_WRITE | RUTABAGA_MAP_ACCESS_RW => VhostUserMMapFlags::WRITABLE,
+            _ => panic!("unexpected prot mode for mapping"),
+        };
+
+        if let Ok(export) = self.rutabaga.export_blob(resource_id) {
+            if let Some(mesa_handle) = export.as_mesa_handle() {
+                if mesa_handle.handle_type == RUTABAGA_HANDLE_TYPE_MEM_SHM
+                    || mesa_handle.handle_type == RUTABAGA_HANDLE_TYPE_MEM_DMABUF
+                {
+                    self.backend
+                        .shmem_map(
+                            &VhostUserMMap {
+                                shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as _,
+                                padding: Default::default(),
+                                fd_offset: 0,
+                                shm_offset: offset,
+                                len: resource.size,
+                                flags: prot.bits(),
+                            },
+                            &mesa_handle.os_handle.as_fd(),
+                        )
+                        .map_err(|e| {
+                            error!("shmem_map: {e:?}");
+                            ErrUnspec
+                        })?;
+                } else {
+                    warn!("unexpected blob handle type");
+                    return Err(ErrUnspec);
+                };
+            } else {
+                return Err(ErrUnspec);
+            }
+        }
+
+        resource.shmem_offset = Some(offset);
+        // Access flags not a part of the virtio-gpu spec.
+        Ok(OkMapInfo {
+            map_info: map_info & RUTABAGA_MAP_CACHE_MASK,
+        })
     }
 
     pub fn resource_unmap_blob(&mut self, resource_id: u32) -> VirtioGpuResult {
-        todo!();
+        let resource = self
+            .resources
+            .get_mut(&resource_id)
+            .ok_or(ErrInvalidResourceId)?;
+
+        self.backend
+            .shmem_unmap(&VhostUserMMap {
+                shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as _,
+                padding: Default::default(),
+                fd_offset: 0,
+                shm_offset: resource.shmem_offset.unwrap(),
+                len: resource.size,
+                flags: VhostUserMMapFlags::empty().bits(), // XXX: store used ones?
+            })
+            .map_err(|e| {
+                error!("shmem_unmap: {e:?}");
+                ErrUnspec
+            })?;
+
+        resource.shmem_offset = None;
+        Ok(OkNoData)
     }
 }

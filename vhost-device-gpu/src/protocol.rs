@@ -1331,7 +1331,7 @@ mod tests {
                 "CmdSubmit3d",
             ),
             (
-                ResourceCreateBlob(virtio_gpu_resource_create_blob::default()),
+                ResourceCreateBlob(virtio_gpu_resource_create_blob::default(), Vec::new()),
                 "ResourceCreateBlob",
             ),
             (

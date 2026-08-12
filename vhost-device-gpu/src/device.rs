@@ -21,9 +21,9 @@ macro_rules! handle_adapter {
                 Some(renderer) => renderer,
                 None => {
                     // Pass $vrings to the call
-                    let (control_vring, gpu_backend) = $self.extract_backend_and_vring($vrings)?;
+                    let (control_vring, backend) = $self.extract_backend_and_vring($vrings)?;
 
-                    let renderer = $new_adapter(control_vring, gpu_backend)?;
+                    let renderer = $new_adapter(control_vring, backend)?;
 
                     event_poll_fd = renderer.get_event_poll_fd();
                     maybe_renderer.insert(renderer)
@@ -49,8 +49,8 @@ use log::{debug, info, trace, warn};
 use rutabaga_gfx::RutabagaFence;
 use thiserror::Error as ThisError;
 use vhost::vhost_user::{
-    message::{VhostUserProtocolFeatures, VhostUserVirtioFeatures},
-    GpuBackend,
+    message::{VhostUserProtocolFeatures, VhostUserShMemConfig, VhostUserVirtioFeatures},
+    Backend, GpuBackend,
 };
 use vhost_user_backend::{VhostUserBackend, VringEpollHandler, VringRwLock, VringT};
 use virtio_bindings::{
@@ -131,6 +131,7 @@ impl From<Error> for io::Error {
 struct VhostUserGpuBackendInner {
     virtio_cfg: VirtioGpuConfig,
     event_idx_enabled: bool,
+    backend: Option<Backend>,
     gpu_backend: Option<GpuBackend>,
     exit_consumer: EventConsumer,
     exit_notifier: EventNotifier,
@@ -164,6 +165,7 @@ impl VhostUserGpuBackend {
                 num_capsets: Le32::from(gpu_config.capsets().num_capsets()),
             },
             event_idx_enabled: false,
+            backend: None,
             gpu_backend: None,
             exit_consumer,
             exit_notifier,
@@ -514,17 +516,13 @@ impl VhostUserGpuBackendInner {
     fn extract_backend_and_vring<'a>(
         &mut self,
         vrings: &'a [VringRwLock],
-    ) -> IoResult<(&'a VringRwLock, Option<GpuBackend>)> {
+    ) -> IoResult<(&'a VringRwLock, Backend)> {
         let control_vring = &vrings[CONTROL_QUEUE as usize];
-        let backend = self.gpu_backend.take();
-
-        if !self.gpu_config.flags().headless && backend.is_none() {
-            return Err(io::Error::other(
-                "set_gpu_socket() not called, GpuBackend missing",
-            ));
+        if let Some(backend) = self.backend.take() {
+            Ok((control_vring, backend))
+        } else {
+            Err(io::Error::other("backend comm channel missing"))
         }
-
-        Ok((control_vring, backend))
     }
 
     fn lazy_init_and_handle_event(
@@ -542,8 +540,8 @@ impl VhostUserGpuBackendInner {
         handle_adapter!(
             Renderer,
             TLS_NULL,
-            |control_vring, gpu_backend| -> io::Result<Renderer> {
-                Ok(Renderer::new(control_vring, &self.gpu_config, gpu_backend))
+            |control_vring, backend| -> io::Result<Renderer> {
+                Ok(Renderer::new(control_vring, &self.gpu_config, backend))
             },
             self,
             device_event,
@@ -602,7 +600,12 @@ impl VhostUserBackend for VhostUserGpuBackend {
 
     fn protocol_features(&self) -> VhostUserProtocolFeatures {
         debug!("Protocol features called");
-        VhostUserProtocolFeatures::CONFIG | VhostUserProtocolFeatures::MQ
+        VhostUserProtocolFeatures::CONFIG
+            | VhostUserProtocolFeatures::MQ
+            | VhostUserProtocolFeatures::REPLY_ACK
+            | VhostUserProtocolFeatures::BACKEND_REQ
+            | VhostUserProtocolFeatures::BACKEND_SEND_FD
+            | VhostUserProtocolFeatures::SHMEM
     }
 
     fn acked_features(&self, features: u64) {
@@ -621,7 +624,19 @@ impl VhostUserBackend for VhostUserGpuBackend {
         Ok(())
     }
 
+    fn get_shmem_config(&self) -> IoResult<VhostUserShMemConfig> {
+        debug!("Get shmem config called");
+        // TODO: customizable size?
+        Ok(VhostUserShMemConfig::new(2, &[0, 1 << 33]))
+    }
+
+    fn set_backend_req_fd(&self, backend: Backend) {
+        debug!("Set backend called");
+        self.inner.lock().unwrap().backend = Some(backend);
+    }
+
     fn set_gpu_socket(&self, backend: GpuBackend) -> IoResult<()> {
+        debug!("Set gpu backend called");
         self.inner.lock().unwrap().gpu_backend = Some(backend);
         Ok(())
     }
