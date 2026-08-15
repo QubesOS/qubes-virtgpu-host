@@ -380,38 +380,45 @@ impl Renderer {
         let prot = match map_info & RUTABAGA_MAP_ACCESS_MASK {
             RUTABAGA_MAP_ACCESS_READ => VhostUserMMapFlags::empty(),
             RUTABAGA_MAP_ACCESS_WRITE | RUTABAGA_MAP_ACCESS_RW => VhostUserMMapFlags::WRITABLE,
-            _ => panic!("unexpected prot mode for mapping"),
+            x => panic!("unexpected access mode {x} for resource {resource_id}"),
         };
 
-        if let Ok(export) = self.rutabaga.export_blob(resource_id) {
-            if let Some(mesa_handle) = export.as_mesa_handle() {
-                if mesa_handle.handle_type == RUTABAGA_HANDLE_TYPE_MEM_SHM
-                    || mesa_handle.handle_type == RUTABAGA_HANDLE_TYPE_MEM_DMABUF
-                {
-                    self.backend
-                        .shmem_map(
-                            &VhostUserMMap {
-                                shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as _,
-                                padding: Default::default(),
-                                fd_offset: 0,
-                                shm_offset: offset,
-                                len: resource.size,
-                                flags: prot.bits(),
-                            },
-                            &mesa_handle.os_handle.as_fd(),
-                        )
-                        .map_err(|e| {
-                            error!("shmem_map: {e:?}");
-                            ErrUnspec
-                        })?;
-                } else {
-                    warn!("unexpected blob handle type");
-                    return Err(ErrUnspec);
-                };
-            } else {
+        let Ok(export) = self
+            .rutabaga
+            .export_blob(resource_id)
+            .inspect_err(|e| warn!("export_blob for resource {resource_id}: {e:?}"))
+        else {
+            return Err(ErrUnspec);
+        };
+
+        let Some(mesa_handle) = export.as_mesa_handle() else {
+            return Err(ErrUnspec);
+        };
+
+        match mesa_handle.handle_type {
+            RUTABAGA_HANDLE_TYPE_MEM_SHM | RUTABAGA_HANDLE_TYPE_MEM_DMABUF => {}
+            x => {
+                warn!("unexpected blob handle type {x} for resource {resource_id}");
                 return Err(ErrUnspec);
             }
         }
+
+        self.backend
+            .shmem_map(
+                &VhostUserMMap {
+                    shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as _,
+                    padding: Default::default(),
+                    fd_offset: 0,
+                    shm_offset: offset,
+                    len: resource.size,
+                    flags: prot.bits(),
+                },
+                &mesa_handle.os_handle.as_fd(),
+            )
+            .map_err(|e| {
+                error!("shmem_map resource {resource_id}: {e:?}");
+                ErrUnspec
+            })?;
 
         resource.shmem_offset = Some(offset);
         // Access flags not a part of the virtio-gpu spec.
@@ -436,7 +443,7 @@ impl Renderer {
                 flags: VhostUserMMapFlags::empty().bits(), // XXX: store used ones?
             })
             .map_err(|e| {
-                error!("shmem_unmap: {e:?}");
+                error!("shmem_unmap resource {resource_id}: {e:?}");
                 ErrUnspec
             })?;
 
