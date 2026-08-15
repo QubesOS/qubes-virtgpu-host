@@ -162,7 +162,11 @@ impl Renderer {
         let fence = create_fence_handler(queue_ctl.clone(), fence_state.clone());
 
         let rutabaga = RutabagaBuilder::new(gpu_config.capsets().bits(), fence)
-            .set_default_component(rutabaga_gfx::RutabagaComponentType::VirglRenderer)
+            .set_default_component(if gpu_config.capsets() == GpuCapset::CROSS_DOMAIN {
+                rutabaga_gfx::RutabagaComponentType::CrossDomain
+            } else {
+                rutabaga_gfx::RutabagaComponentType::VirglRenderer
+            })
             .set_rutabaga_paths(Some(rutabaga_paths))
             .set_use_egl(false)
             .set_use_gles(false)
