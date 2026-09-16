@@ -22,7 +22,7 @@ macro_rules! handle_adapter {
                 Some(renderer) => renderer,
                 None => {
                     // Pass $vrings to the call
-                    let (control_vring, backend) = $self.extract_backend_and_vring($vrings)?;
+                    let (control_vring, backend) = $self.extract_backend_and_vring($vrings);
 
                     let renderer = $new_adapter(control_vring, backend)?;
 
@@ -501,13 +501,9 @@ impl VhostUserGpuBackendInner {
     fn extract_backend_and_vring<'a>(
         &mut self,
         vrings: &'a [VringRwLock],
-    ) -> IoResult<(&'a VringRwLock, Backend)> {
+    ) -> (&'a VringRwLock, Option<Backend>) {
         let control_vring = &vrings[CONTROL_QUEUE as usize];
-        if let Some(backend) = self.backend.take() {
-            Ok((control_vring, backend))
-        } else {
-            Err(io::Error::other("backend comm channel missing"))
-        }
+        (control_vring, self.backend.take())
     }
 
     fn lazy_init_and_handle_event(

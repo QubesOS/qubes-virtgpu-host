@@ -133,13 +133,13 @@ struct VirtioGpuResource {
 
 pub struct Renderer {
     rutabaga: Rutabaga,
-    backend: Backend,
+    backend: Option<Backend>,
     resources: BTreeMap<u32, VirtioGpuResource>,
     fence_state: Arc<Mutex<FenceState>>,
 }
 
 impl Renderer {
-    pub fn new(queue_ctl: &VringRwLock, gpu_config: &GpuConfig, backend: Backend) -> Self {
+    pub fn new(queue_ctl: &VringRwLock, gpu_config: &GpuConfig, backend: Option<Backend>) -> Self {
         // TODO: more paths, more configurability
 
         let xdg_runtime_dir = match env::var("XDG_RUNTIME_DIR") {
@@ -408,6 +408,8 @@ impl Renderer {
         }
 
         self.backend
+            .as_ref()
+            .unwrap()
             .shmem_map(
                 &VhostUserMMap {
                     shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as _,
@@ -438,6 +440,8 @@ impl Renderer {
             .ok_or(ErrInvalidResourceId)?;
 
         self.backend
+            .as_ref()
+            .unwrap()
             .shmem_unmap(&VhostUserMMap {
                 shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as _,
                 padding: Default::default(),
