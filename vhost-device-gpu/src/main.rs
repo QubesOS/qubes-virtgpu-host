@@ -9,7 +9,11 @@ use std::{path::PathBuf, process::exit};
 
 use clap::{Parser, ValueEnum};
 use log::error;
-use qubes_virtgpu_host::{start_backend, GpuCapset, GpuConfig, GpuConfigBuilder, GpuConfigError};
+use qubes_virtgpu_host::{
+    device::VhostUserGpuBackend, GpuCapset, GpuConfig, GpuConfigBuilder, GpuConfigError,
+};
+use vhost_user_backend::VhostUserDaemon;
+use vm_memory::{GuestMemoryAtomic, GuestMemoryMmap};
 
 #[derive(ValueEnum, Debug, Copy, Clone, Eq, PartialEq)]
 #[repr(u64)]
@@ -89,8 +93,31 @@ pub fn main() {
         }
     };
 
-    if let Err(e) = start_backend(&socket_path, config) {
-        error!("{e}");
+    info!("Starting backend");
+    let backend = match VhostUserGpuBackend::new(config) {
+        Ok(b) => b,
+        Err(e) => {
+            error!("Could not create backend: {e}");
+            exit(1);
+        }
+    };
+
+    let mut daemon = match VhostUserDaemon::new(
+        "qubes-virtgpu-host".to_string(),
+        backend.clone(),
+        GuestMemoryAtomic::new(GuestMemoryMmap::new()),
+    ) {
+        Ok(d) => d,
+        Err(e) => {
+            error!("Could not create daemon: {e}");
+            exit(1);
+        }
+    };
+
+    backend.set_epoll_handler(&daemon.get_epoll_handlers());
+
+    if let Err(e) = daemon.serve(&socket_path) {
+        error!("Serve failed: {e}");
         exit(1);
     }
 }
