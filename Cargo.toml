@@ -50,6 +50,9 @@ undocumented_unsafe_blocks = "deny"
 option_if_let_else = "allow"
 cloned_ref_to_slice_refs = "allow"
 
+[profile.release]
+debug = true
+
 [patch.crates-io]
 vm-memory = { git = "https://github.com/QubesOS/rust-vmm", branch = "os-handle" }
 vmm-sys-util = { git = "https://github.com/QubesOS/rust-vmm", branch = "os-handle" }
