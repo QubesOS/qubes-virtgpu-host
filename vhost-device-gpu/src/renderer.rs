@@ -15,12 +15,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use log::{debug, error, warn};
+use log::{debug, error, info, warn};
 use rutabaga_gfx::{
     Rutabaga, RutabagaBuilder, RutabagaFence, RutabagaFenceHandler, RutabagaHandle,
     RutabagaIntoRawDescriptor as _, RutabagaIovec, RutabagaPath, RUTABAGA_HANDLE_TYPE_MEM_DMABUF,
     RUTABAGA_MAP_ACCESS_MASK, RUTABAGA_MAP_ACCESS_READ, RUTABAGA_MAP_ACCESS_RW,
-    RUTABAGA_MAP_ACCESS_WRITE, RUTABAGA_MAP_CACHE_MASK, RUTABAGA_PATH_TYPE_WAYLAND,
+    RUTABAGA_MAP_ACCESS_WRITE, RUTABAGA_MAP_CACHE_MASK, RUTABAGA_PATH_TYPE_GPU,
+    RUTABAGA_PATH_TYPE_WAYLAND,
 };
 use vhost::vhost_user::{
     message::{VhostUserMMap, VhostUserMMapFlags},
@@ -142,23 +143,38 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(queue_ctl: &VringRwLock, gpu_config: &GpuConfig, backend: Option<Backend>) -> Self {
-        // TODO: more paths, more configurability
+        let mut rutabaga_paths = Vec::new();
 
-        let xdg_runtime_dir = match env::var("XDG_RUNTIME_DIR") {
-            Ok(dir) => dir,
-            Err(_) => "/run/user/1000".to_string(),
-        };
-        let wayland_display = match env::var("WAYLAND_DISPLAY") {
-            Ok(display) => display,
-            Err(_) => "wayland-0".to_string(),
-        };
-        let path = PathBuf::from(format!("{xdg_runtime_dir}/{wayland_display}"));
+        if let Ok(path) = env::var("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .and_then(|x| env::var("WAYLAND_DISPLAY").map(|d| x.join(d)))
+        {
+            if path.exists() {
+                info!("Using Wayland path: {path:?}");
+                rutabaga_paths.push(RutabagaPath {
+                    path,
+                    path_type: RUTABAGA_PATH_TYPE_WAYLAND,
+                });
+            } else {
+                warn!("Wayland socket '{path:?} does not exist or is not accessible");
+            }
+        } else {
+            warn!("XDG_RUNTIME_DIR/WAYLAND_DISPLAY not found, Wayland will not work");
+        }
 
-        #[allow(unused_mut)]
-        let mut rutabaga_paths: Vec<RutabagaPath> = vec![RutabagaPath {
-            path,
-            path_type: RUTABAGA_PATH_TYPE_WAYLAND,
-        }];
+        if let Some(path) = gpu_config.gpu_device() {
+            if path.exists() {
+                info!("Using explicit GPU path: {path:?}");
+                rutabaga_paths.push(RutabagaPath {
+                    path: path.to_owned(),
+                    path_type: RUTABAGA_PATH_TYPE_GPU,
+                });
+            } else {
+                warn!("Explicit GPU path '{path:?}' is not accessible, falling back to automatic GPU path");
+            }
+        } else {
+            info!("Using automatic GPU path");
+        }
 
         let fence_state = Arc::new(Mutex::new(FenceState::default()));
         let fence = create_fence_handler(queue_ctl.clone(), fence_state.clone());

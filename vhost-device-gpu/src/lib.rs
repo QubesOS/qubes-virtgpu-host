@@ -17,8 +17,6 @@ pub mod renderer;
 
 use std::{
     fmt::{Display, Formatter},
-    fs::OpenOptions,
-    os::{fd::OwnedFd, unix::fs::OpenOptionsExt as _},
     path::{Path, PathBuf},
 };
 
@@ -78,7 +76,7 @@ impl GpuCapset {
 /// This structure holds the configuration for the GPU backend
 pub struct GpuConfig {
     capset: GpuCapset,
-    gpu_device_fd: Option<OwnedFd>,
+    gpu_device: Option<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -99,29 +97,9 @@ impl GpuConfigBuilder {
     }
 
     pub fn build(self) -> Result<GpuConfig, GpuConfigError> {
-        let capset = self.capset.unwrap_or(GpuCapset::CROSS_DOMAIN);
-
-        let gpu_device_fd = if let Some(gpu_device) = self.gpu_device {
-            // Open DRM device with the same flags virglrenderer uses for GBM:
-            // - O_NOCTTY: Don't make this the controlling terminal
-            // - O_NONBLOCK: Non-blocking I/O (required for DRM ioctls)
-            // This fd will be duplicated and passed to virglrenderer via get_drm_fd
-            // callback
-            let fd = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
-                .open(&gpu_device)
-                .map(Into::into)
-                .map_err(|e| GpuConfigError::InvalidGpuDevice(gpu_device, e))?;
-            Some(fd)
-        } else {
-            None
-        };
-
         Ok(GpuConfig {
-            capset,
-            gpu_device_fd,
+            capset: self.capset.unwrap_or(GpuCapset::CROSS_DOMAIN),
+            gpu_device: self.gpu_device,
         })
     }
 }
@@ -137,8 +115,8 @@ impl GpuConfig {
         self.capset
     }
 
-    pub fn gpu_device_fd(&self) -> Option<&OwnedFd> {
-        self.gpu_device_fd.as_ref()
+    pub fn gpu_device(&self) -> Option<&Path> {
+        self.gpu_device.as_deref()
     }
 }
 
