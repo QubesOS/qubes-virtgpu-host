@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     env,
     ffi::c_void,
@@ -135,6 +136,7 @@ struct VirtioGpuResource {
     size: u64,
     shmem_offset: Option<u64>,
     mem_guards: Vec<PtrGuardMut>, // no-op objects on KVM, but *very* real on Xen
+    release_event: Arc<RefCell<Option<EventFd>>>,
 }
 
 pub struct Renderer {
@@ -193,14 +195,14 @@ impl Renderer {
         }
     }
 
-    pub fn unref_resource(&mut self, resource_id: u32) -> VirtioGpuResult {
-        let _resource = self
+    pub fn unref_resource(&mut self, resource_id: u32) -> Result<Option<EventFd>, GpuResponse> {
+        let resource = self
             .resources
             .remove(&resource_id)
             .ok_or(ErrInvalidResourceId)?;
 
         self.rutabaga.unref_resource(resource_id)?;
-        Ok(OkNoData)
+        Ok(resource.release_event.take())
     }
 
     pub fn attach_backing(
@@ -364,11 +366,16 @@ impl Renderer {
         let mut rutabaga_iovecs = None;
         let mut guards = None;
         let mut handle = None;
+        let mut release_event = None;
 
         if blob_mem == VIRTIO_GPU_BLOB_MEM_GUEST
             && blob_flags & VIRTIO_GPU_BLOB_FLAG_USE_SHAREABLE != 0
         {
             let dmabuf = mem.get_os_handle(&vecs).map_err(|_| ErrUnspec)?;
+            #[cfg(feature = "xen")] // XXX: temporarily missing on KVM
+            {
+                release_event = Some(dmabuf.get_release_eventfd().unwrap());
+            }
             handle = Some(dmabuf.into_buf());
         } else if blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D {
             let (iovecs, gs) = sglist_to_rutabaga_iovecs(&vecs[..], mem).map_err(|_| ErrUnspec)?;
@@ -399,6 +406,7 @@ impl Renderer {
             size,
             shmem_offset: None,
             mem_guards: guards.unwrap_or_default(),
+            release_event: Arc::new(RefCell::new(release_event)),
         };
 
         // Rely on rutabaga to check for duplicate resource ids.

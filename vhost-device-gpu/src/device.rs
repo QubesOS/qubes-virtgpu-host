@@ -41,12 +41,13 @@ macro_rules! handle_adapter {
 
 use std::{
     cell::RefCell,
+    collections::HashMap,
     io::{self, Result as IoResult},
-    os::fd::AsRawFd,
+    os::fd::{AsRawFd, RawFd},
     sync::{self, Arc, Mutex},
 };
 
-use log::{debug, info, trace, warn};
+use log::{debug, error, info, trace, warn};
 use rutabaga_gfx::RutabagaFence;
 use thiserror::Error as ThisError;
 use vhost::vhost_user::{
@@ -73,9 +74,11 @@ use crate::{
     gpu_types::VirtioGpuRing,
     protocol::{
         virtio_gpu_ctrl_hdr, virtio_gpu_ctx_create, virtio_gpu_resource_create_blob, GpuCommand,
-        GpuCommandDecodeError, GpuResponse::ErrUnspec, GpuResponseEncodeError, VirtioGpuConfig,
-        VirtioGpuResult, CONTROL_QUEUE, CURSOR_QUEUE, NUM_QUEUES, POLL_EVENT, QUEUE_SIZE,
-        VIRTIO_GPU_FLAG_FENCE, VIRTIO_GPU_FLAG_INFO_RING_IDX, VIRTIO_GPU_F_BLOB_ALIGNMENT,
+        GpuCommandDecodeError,
+        GpuResponse::{ErrUnspec, OkNoData},
+        GpuResponseEncodeError, VirtioGpuConfig, VirtioGpuResult, CONTROL_QUEUE, CURSOR_QUEUE,
+        NUM_QUEUES, POLL_EVENT, QUEUE_SIZE, VIRTIO_GPU_FLAG_FENCE, VIRTIO_GPU_FLAG_INFO_RING_IDX,
+        VIRTIO_GPU_F_BLOB_ALIGNMENT,
     },
     renderer::Renderer,
     GpuConfig,
@@ -128,6 +131,13 @@ impl From<Error> for io::Error {
     }
 }
 
+#[derive(Debug)]
+struct DelayedFreeEntry {
+    head_index: u16,
+    response_len: u32,
+    _event_fd: EventFd,
+}
+
 struct VhostUserGpuBackendInner {
     virtio_cfg: VirtioGpuConfig,
     event_idx_enabled: bool,
@@ -137,6 +147,9 @@ struct VhostUserGpuBackendInner {
     mem: Option<GuestMemoryAtomic<GuestMemoryMmap>>,
     gpu_config: GpuConfig,
     acked_features: u64,
+
+    delayed_frees: RefCell<HashMap<u32, DelayedFreeEntry>>,
+    extra_eventfd_queue: RefCell<Vec<RawFd>>,
 }
 
 pub struct VhostUserGpuBackend {
@@ -168,6 +181,8 @@ impl VhostUserGpuBackend {
             mem: None,
             gpu_config,
             acked_features: 0x0,
+            delayed_frees: RefCell::new(HashMap::new()),
+            extra_eventfd_queue: RefCell::new(Vec::new()),
         };
 
         Ok(Arc::new(Self {
@@ -199,6 +214,7 @@ impl VhostUserGpuBackendInner {
         hdr: virtio_gpu_ctrl_hdr,
         cmd: GpuCommand,
         _acked_features: u64,
+        async_free: &mut Option<EventFd>,
     ) -> VirtioGpuResult {
         renderer.force_ctx_0();
         debug!("process_gpu_command: {cmd:?}");
@@ -215,7 +231,10 @@ impl VhostUserGpuBackendInner {
                 warn!("virtio_gpu: GpuCommand::ResourceCreate2d unimplemented");
                 return Err(ErrUnspec);
             }
-            GpuCommand::ResourceUnref(req) => renderer.unref_resource(req.resource_id.into()),
+            GpuCommand::ResourceUnref(req) => {
+                *async_free = renderer.unref_resource(req.resource_id.into())?;
+                Ok(OkNoData)
+            }
             GpuCommand::SetScanout(_) => {
                 warn!("virtio_gpu: GpuCommand::SetScanout unimplemented");
                 return Err(ErrUnspec);
@@ -333,6 +352,7 @@ impl VhostUserGpuBackendInner {
     ) -> Result<()> {
         let mut response = ErrUnspec;
         let mem = self.mem.as_ref().unwrap().memory().into_inner();
+        let mut async_free = None;
 
         let ctrl_hdr = match GpuCommand::decode(reader) {
             Ok((ctrl_hdr, gpu_cmd)) => {
@@ -343,6 +363,7 @@ impl VhostUserGpuBackendInner {
                     ctrl_hdr,
                     gpu_cmd,
                     self.acked_features,
+                    &mut async_free,
                 );
                 // Unwrap the response from inside Result and log information
                 response = match response_result {
@@ -401,7 +422,11 @@ impl VhostUserGpuBackendInner {
             .encode(flags, fence_id, ctx_id, ring_idx, writer)
             .map_err(Error::GpuResponseEncode)?;
 
-        let add_to_queue = if flags & VIRTIO_GPU_FLAG_FENCE != 0 {
+        if flags & VIRTIO_GPU_FLAG_FENCE != 0 && async_free.is_some() {
+            warn!("fenced async free");
+        }
+
+        let add_to_queue = if flags & VIRTIO_GPU_FLAG_FENCE != 0 && async_free.is_none() {
             let ring = match flags & VIRTIO_GPU_FLAG_INFO_RING_IDX {
                 0 => VirtioGpuRing::Global,
                 _ => VirtioGpuRing::ContextSpecific { ctx_id, ring_idx },
@@ -412,7 +437,20 @@ impl VhostUserGpuBackendInner {
             true
         };
 
-        if add_to_queue {
+        if let Some(event_fd) = async_free {
+            trace!("eventfd event {event_fd:?}");
+            self.extra_eventfd_queue
+                .borrow_mut()
+                .push(event_fd.as_raw_fd());
+            self.delayed_frees.borrow_mut().insert(
+                event_fd.as_raw_fd() as u32,
+                DelayedFreeEntry {
+                    head_index,
+                    response_len,
+                    _event_fd: event_fd,
+                },
+            );
+        } else if add_to_queue {
             vring
                 .add_used(head_index, response_len)
                 .map_err(Error::QueueAddUsed)?;
@@ -494,9 +532,22 @@ impl VhostUserGpuBackendInner {
                 trace!("Handling POLL_EVENT");
                 renderer.event_poll();
             }
-            _ => {
-                warn!("unhandled device_event: {device_event}");
-                return Err(Error::HandleEventUnknown.into());
+            evt => {
+                if let Some(entry) = self.delayed_frees.borrow_mut().remove(&(evt as u32)) {
+                    debug!("Handling delayed free event {entry:?} / {evt}");
+                    let vring = &vrings
+                        .get(CONTROL_QUEUE as usize)
+                        .ok_or(Error::HandleEventUnknown)?;
+                    vring
+                        .add_used(entry.head_index, entry.response_len)
+                        .map_err(Error::QueueAddUsed)?;
+                    vring
+                        .signal_used_queue()
+                        .map_err(Error::NotificationFailed)?;
+                } else {
+                    error!("unhandled device_event: {device_event}");
+                    // return Err(Error::HandleEventUnknown.into());
+                }
             }
         }
 
@@ -642,12 +693,20 @@ impl VhostUserBackend for VhostUserGpuBackend {
         vrings: &[Self::Vring],
         thread_id: usize,
     ) -> IoResult<()> {
-        let poll_event_fd = self.inner.lock().unwrap().lazy_init_and_handle_event(
-            device_event,
-            evset,
-            vrings,
-            thread_id,
-        )?;
+        let poll_event_fd = {
+            let mut inner = self.inner.lock().unwrap();
+            let res = inner.lazy_init_and_handle_event(device_event, evset, vrings, thread_id)?;
+            let epoll_handler = self.epoll_handler.lock().unwrap().upgrade().unwrap();
+            for fd in inner.extra_eventfd_queue.borrow_mut().drain(..) {
+                // XXX: relying on the fd number to always fit in the u16 space currently offered by the awkward vhost-user-backend api
+                if let Err(err) = epoll_handler.register_listener(fd, EventSet::IN, fd as u64) {
+                    warn!("Could not register delayed free on fd: {fd}: {err}");
+                } else {
+                    debug!("Registered delayed free on fd: {fd}");
+                }
+            }
+            res
+        };
 
         if let Some(poll_event_fd) = poll_event_fd {
             let Some(epoll_handler) = (match self.epoll_handler.lock() {
