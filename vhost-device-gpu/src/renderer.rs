@@ -10,15 +10,16 @@ use std::{
     collections::BTreeMap,
     env,
     ffi::c_void,
-    os::fd::{AsFd as _, FromRawFd as _},
+    os::fd::{AsFd as _, FromRawFd as _, IntoRawFd as _},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 use log::{debug, error, info, warn};
 use rutabaga_gfx::{
-    Rutabaga, RutabagaBuilder, RutabagaFence, RutabagaFenceHandler, RutabagaHandle,
-    RutabagaIntoRawDescriptor as _, RutabagaIovec, RutabagaPath, RUTABAGA_HANDLE_TYPE_MEM_DMABUF,
+    Rutabaga, RutabagaBuilder, RutabagaDescriptor, RutabagaFence, RutabagaFenceHandler,
+    RutabagaFromRawDescriptor as _, RutabagaHandle, RutabagaIntoRawDescriptor as _, RutabagaIovec,
+    RutabagaPath, RUTABAGA_HANDLE_TYPE_MEM_DMABUF, RUTABAGA_HANDLE_TYPE_MEM_SHM,
     RUTABAGA_MAP_ACCESS_MASK, RUTABAGA_MAP_ACCESS_READ, RUTABAGA_MAP_ACCESS_RW,
     RUTABAGA_MAP_ACCESS_WRITE, RUTABAGA_MAP_CACHE_MASK, RUTABAGA_PATH_TYPE_GPU,
     RUTABAGA_PATH_TYPE_WAYLAND,
@@ -38,15 +39,13 @@ use vm_memory::{
 };
 use vmm_sys_util::eventfd::EventFd;
 
-pub const RUTABAGA_HANDLE_TYPE_MEM_SHM: u32 = 0x0004; // XXX: not reexported
-
 use crate::{
     gpu_types::{FenceDescriptor, FenceState, VirtioGpuRing},
     protocol::{
         GpuResponse::{self, *},
         GpuResponsePlaneInfo, VirtioGpuResult, VIRTIO_GPU_FLAG_INFO_RING_IDX,
     },
-    GpuCapset, GpuConfig,
+    GpuConfig,
 };
 
 fn create_fence_handler(
@@ -180,20 +179,11 @@ impl Renderer {
         let fence = create_fence_handler(queue_ctl.clone(), fence_state.clone());
 
         let rutabaga = RutabagaBuilder::new(gpu_config.capsets().bits(), fence)
-            .set_default_component(if gpu_config.capsets() == GpuCapset::CROSS_DOMAIN {
-                rutabaga_gfx::RutabagaComponentType::CrossDomain
-            } else {
-                rutabaga_gfx::RutabagaComponentType::VirglRenderer
-            })
+            .set_default_component(rutabaga_gfx::RutabagaComponentType::CrossDomain)
             .set_rutabaga_paths(Some(rutabaga_paths))
-            .set_use_egl(false)
-            .set_use_gles(false)
-            .set_use_surfaceless(true)
             // Since vhost-user-gpu is out-of-process this is the only type of blob resource that
             // could work, so this is always enabled
-            .set_use_external_blob(true)
-            // Only works with Venus
-            .set_use_render_server(false)
+            .set_use_shareable_ring_blob(true)
             .build()
             .expect("Failed to build Rutabaga");
 
@@ -410,7 +400,10 @@ impl Renderer {
             {
                 release_event = Some(dmabuf.get_release_eventfd().map_err(|_| ErrUnspec)?);
             }
-            handle = Some(dmabuf.into_buf());
+            handle = Some(RutabagaHandle {
+                os_handle: RutabagaDescriptor::from(dmabuf.into_buf()),
+                handle_type: RUTABAGA_HANDLE_TYPE_MEM_DMABUF,
+            });
         } else if blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D {
             let (iovecs, gs) = sglist_to_rutabaga_iovecs(&vecs[..], mem).map_err(|_| ErrUnspec)?;
             rutabaga_iovecs = Some(iovecs);
@@ -427,12 +420,7 @@ impl Renderer {
                 size,
             },
             rutabaga_iovecs,
-            handle.map(|fd| {
-                RutabagaHandle::from(rutabaga_gfx::RutabagaMagmaHandle {
-                    os_handle: fd.into(),
-                    handle_type: RUTABAGA_HANDLE_TYPE_MEM_DMABUF,
-                })
-            }),
+            handle,
         )?;
 
         let resource = VirtioGpuResource {
@@ -477,11 +465,7 @@ impl Renderer {
             return Err(ErrUnspec);
         };
 
-        let Some(mesa_handle) = export.as_mesa_handle() else {
-            return Err(ErrUnspec);
-        };
-
-        match mesa_handle.handle_type {
+        match export.handle_type {
             RUTABAGA_HANDLE_TYPE_MEM_SHM | RUTABAGA_HANDLE_TYPE_MEM_DMABUF => {}
             x => {
                 warn!("unexpected blob handle type {x} for resource {resource_id}");
@@ -499,7 +483,7 @@ impl Renderer {
                     len: resource.size,
                     flags: prot.bits(),
                 },
-                &mesa_handle.os_handle.as_fd(),
+                &export.os_handle.as_fd(),
             )
             .map_err(|e| {
                 error!("shmem_map resource {resource_id}: {e:?}");

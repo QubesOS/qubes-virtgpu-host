@@ -1,0 +1,18 @@
+[package]
+name = "magma-gpu"
+version = "0.1.91"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "magma_gpu"
+path = "src/lib.rs"
+
+[dependencies]
+remain = "0.2"
+thiserror = "2.0.6"
+log = "0.4.22"
+rustix = { version = "1.0.7", features = ["event", "fs", "mm", "net", "param", "pipe", "thread"] }
+
+[lints]
+workspace = true

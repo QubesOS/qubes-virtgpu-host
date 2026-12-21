@@ -1,0 +1,18 @@
+[package]
+name = "rutabaga_gfx"
+version = "0.1.90"
+edition = "2021"
+license = "BSD-3-Clause"
+
+[features]
+virgl_renderer = []
+
+[dependencies]
+log = "0.4"
+remain = "0.2"
+thiserror = "1.0.23"
+zerocopy = { version = "0.8.13", features = ["derive"] }
+magma-gpu = { path = "magma-gpu" }
+
+[lints]
+workspace = true

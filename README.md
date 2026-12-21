@@ -9,8 +9,7 @@ This is a `vhost-user` backend server implementing the subset of `virtio-gpu` re
 - absolutely no virtual monitors (scanout/cursors).
 
 The codebase is derived from [vhost-device]'s `vhost-device-gpu`, simplified and pivoted towards a completely different subset of features.
-The bulk of the actual implementation lives in [rutabaga_gfx], which implements `CROSS_DOMAIN` internally but calls into [virglrenderer] for `DRM`.
-As the goal is to provide decent security, we're likely to "inline" and simplify some of that stack in order to reduce the TCB and make it more auditable.
+The bulk of the actual implementation is powered by (a stripped-down vendored copy of) [rutabaga_gfx], which implements `CROSS_DOMAIN` internally but calls into [virglrenderer] for `DRM`.
 
 The supported guest/client counterpart is [wl-cross-domain-proxy]. (You probably could use one of its predecessors but… why?!)
 

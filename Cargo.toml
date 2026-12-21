@@ -3,6 +3,8 @@ resolver = "2"
 
 members = [
     "vhost-device-gpu",
+    "rutabaga-gfx",
+    "rutabaga-gfx/magma-gpu",
 ]
 
 [workspace.dependencies]
