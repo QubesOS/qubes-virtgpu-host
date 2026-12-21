@@ -16,10 +16,10 @@ use std::{
 
 use log::{debug, error, warn};
 use rutabaga_gfx::{
-    Rutabaga, RutabagaBuilder, RutabagaFence, RutabagaFenceHandler, RutabagaIntoRawDescriptor as _,
-    RutabagaIovec, RutabagaPath, RUTABAGA_HANDLE_TYPE_MEM_DMABUF, RUTABAGA_MAP_ACCESS_MASK,
-    RUTABAGA_MAP_ACCESS_READ, RUTABAGA_MAP_ACCESS_RW, RUTABAGA_MAP_ACCESS_WRITE,
-    RUTABAGA_MAP_CACHE_MASK, RUTABAGA_PATH_TYPE_WAYLAND,
+    Rutabaga, RutabagaBuilder, RutabagaFence, RutabagaFenceHandler, RutabagaHandle,
+    RutabagaIntoRawDescriptor as _, RutabagaIovec, RutabagaPath, RUTABAGA_HANDLE_TYPE_MEM_DMABUF,
+    RUTABAGA_MAP_ACCESS_MASK, RUTABAGA_MAP_ACCESS_READ, RUTABAGA_MAP_ACCESS_RW,
+    RUTABAGA_MAP_ACCESS_WRITE, RUTABAGA_MAP_CACHE_MASK, RUTABAGA_PATH_TYPE_WAYLAND,
 };
 use vhost::vhost_user::{
     message::{VhostUserMMap, VhostUserMMapFlags},
@@ -27,9 +27,12 @@ use vhost::vhost_user::{
 };
 use vhost_user_backend::{VringRwLock, VringT as _};
 use virtio_bindings::virtio_gpu::{
-    virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE, VIRTIO_GPU_BLOB_MEM_HOST3D,
+    virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE, VIRTIO_GPU_BLOB_FLAG_USE_SHAREABLE,
+    VIRTIO_GPU_BLOB_MEM_GUEST, VIRTIO_GPU_BLOB_MEM_HOST3D,
 };
-use vm_memory::{GuestAddress, GuestMemoryBackend as _, GuestMemoryMmap};
+use vm_memory::{
+    mmap::GuestMemoryExportExt, GuestAddress, GuestMemoryBackend as _, GuestMemoryMmap,
+};
 use vmm_sys_util::eventfd::EventFd;
 
 pub const RUTABAGA_HANDLE_TYPE_MEM_SHM: u32 = 0x0004; // XXX: not reexported
@@ -38,8 +41,7 @@ use crate::{
     gpu_types::{FenceDescriptor, FenceState, VirtioGpuRing},
     protocol::{
         GpuResponse::{self, *},
-        GpuResponsePlaneInfo, VirtioGpuResult, VIRTIO_GPU_BLOB_FLAG_CREATE_GUEST_HANDLE,
-        VIRTIO_GPU_FLAG_INFO_RING_IDX,
+        GpuResponsePlaneInfo, VirtioGpuResult, VIRTIO_GPU_FLAG_INFO_RING_IDX,
     },
     GpuCapset, GpuConfig,
 };
@@ -341,9 +343,13 @@ impl Renderer {
         mem: &GuestMemoryMmap,
     ) -> VirtioGpuResult {
         let mut rutabaga_iovecs = None;
+        let mut handle = None;
 
-        if blob_flags & VIRTIO_GPU_BLOB_FLAG_CREATE_GUEST_HANDLE != 0 {
-            todo!("GUEST_HANDLE unimplemented");
+        if blob_mem == VIRTIO_GPU_BLOB_MEM_GUEST
+            && blob_flags & VIRTIO_GPU_BLOB_FLAG_USE_SHAREABLE != 0
+        {
+            let dmabuf = mem.get_os_handle(&vecs).map_err(|_| ErrUnspec)?;
+            handle = Some(dmabuf.into_buf());
         } else if blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D {
             rutabaga_iovecs =
                 Some(sglist_to_rutabaga_iovecs(&vecs[..], mem).map_err(|_| ErrUnspec)?);
@@ -359,7 +365,12 @@ impl Renderer {
                 size,
             },
             rutabaga_iovecs,
-            None,
+            handle.map(|fd| {
+                RutabagaHandle::from(rutabaga_gfx::RutabagaMagmaHandle {
+                    os_handle: fd.into(),
+                    handle_type: RUTABAGA_HANDLE_TYPE_MEM_DMABUF,
+                })
+            }),
         )?;
 
         let resource = VirtioGpuResource {

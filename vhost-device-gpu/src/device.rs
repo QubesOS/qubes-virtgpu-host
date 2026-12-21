@@ -81,6 +81,9 @@ use crate::{
     GpuConfig,
 };
 
+const VIRTIO_GPU_F_BLOB_CTX_ID_FIX: u32 = 6; // Not upstreamed yet
+const VIRTIO_GPU_F_GUEST_SHAREABLE: u32 = 7; // Not upstreamed yet
+
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, ThisError)]
@@ -565,12 +568,19 @@ impl VhostUserBackend for VhostUserGpuBackend {
         let features = (1 << VIRTIO_F_VERSION_1)
             | (1 << VIRTIO_F_RING_RESET)
             | (1 << VIRTIO_F_NOTIFY_ON_EMPTY)
-            | (1 << VIRTIO_RING_F_INDIRECT_DESC)
             | (1 << VIRTIO_RING_F_EVENT_IDX)
             | (1 << VIRTIO_GPU_F_VIRGL)
             | (1 << VIRTIO_GPU_F_RESOURCE_BLOB)
             | (1 << VIRTIO_GPU_F_BLOB_ALIGNMENT)
             | (1 << VIRTIO_GPU_F_CONTEXT_INIT)
+            | (1 << VIRTIO_GPU_F_BLOB_CTX_ID_FIX)
+            | if cfg!(feature = "xen") {
+                // TODO: also on KVM but dynamically check if udmabuf found
+                1 << VIRTIO_GPU_F_GUEST_SHAREABLE
+            } else {
+                // Perf benefit of VIRTIO_GPU_F_QUBES_PAYLOAD_POOL requires disabling this
+                1 << VIRTIO_RING_F_INDIRECT_DESC
+            }
             | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits();
 
         // let inner = self.inner.lock().unwrap();
@@ -582,7 +592,6 @@ impl VhostUserBackend for VhostUserGpuBackend {
         debug!("Protocol features called");
         VhostUserProtocolFeatures::CONFIG
             | VhostUserProtocolFeatures::MQ
-            | VhostUserProtocolFeatures::REPLY_ACK
             | VhostUserProtocolFeatures::BACKEND_REQ
             | VhostUserProtocolFeatures::BACKEND_SEND_FD
             | VhostUserProtocolFeatures::SHMEM
