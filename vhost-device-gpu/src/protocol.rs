@@ -63,7 +63,10 @@ pub use virtio_bindings::virtio_gpu::{
 use virtio_queue::{Reader, Writer};
 use vm_memory::{ByteValued, GuestAddress, Le32, Le64};
 
-use crate::device::{self, Error};
+use crate::{
+    device::{self, Error},
+    protocol::GpuCommandDecodeError::TooBig,
+};
 
 pub const QUEUE_SIZE: usize = 1024;
 pub const NUM_QUEUES: usize = 2;
@@ -725,6 +728,8 @@ pub enum GpuCommandDecodeError {
     IO(io::Error),
     #[error("Descriptor read failed")]
     DescriptorReadFailed,
+    #[error("{0} too big: {1}")]
+    TooBig(&'static str, usize),
 }
 
 impl From<io::Error> for GpuCommandDecodeError {
@@ -822,8 +827,14 @@ impl GpuCommand {
             VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING => {
                 let info: virtio_gpu_resource_attach_backing =
                     reader.read_obj().map_err(|_| Error::DescriptorReadFailed)?;
-                let mut entries =
-                    Vec::with_capacity(<Le32 as Into<u32>>::into(info.nr_entries) as usize);
+                let entry_count = <Le32 as Into<u32>>::into(info.nr_entries) as usize;
+
+                if entry_count > 1024 {
+                    // In practice, only used with 1 page for socket buffer
+                    return Err(TooBig("ATTACH_BACKING entries", entry_count));
+                }
+
+                let mut entries = Vec::with_capacity(entry_count);
                 for _ in 0..info.nr_entries.into() {
                     let entry: virtio_gpu_mem_entry =
                         reader.read_obj().map_err(|_| Error::DescriptorReadFailed)?;
@@ -867,10 +878,18 @@ impl GpuCommand {
             VIRTIO_GPU_CMD_SUBMIT_3D => {
                 let info: virtio_gpu_cmd_submit =
                     reader.read_obj().map_err(|_| Error::DescriptorReadFailed)?;
+                let size = <Le32 as Into<u32>>::into(info.size) as usize;
+                let fence_count = <Le32 as Into<u32>>::into(info.num_in_fences) as usize;
 
-                let mut cmd_data = vec![0; <Le32 as Into<u32>>::into(info.size) as usize];
-                let mut fence_ids: Vec<u64> =
-                    Vec::with_capacity(<Le32 as Into<u32>>::into(info.num_in_fences) as usize);
+                if size > reader.available_bytes() {
+                    return Err(TooBig("CMD_SUBMIT_3D size", size));
+                }
+                if fence_count > 1024 {
+                    return Err(TooBig("CMD_SUBMIT_3D num_in_fences", fence_count));
+                }
+
+                let mut cmd_data = vec![0; size];
+                let mut fence_ids: Vec<u64> = Vec::with_capacity(fence_count);
 
                 for _ in 0..info.num_in_fences.into() {
                     let fence_id = reader
@@ -891,13 +910,19 @@ impl GpuCommand {
             VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB => {
                 let info: virtio_gpu_resource_create_blob =
                     reader.read_obj().map_err(|_| Error::DescriptorReadFailed)?;
+                let entry_count = <Le32 as Into<u32>>::into(info.nr_entries) as usize;
 
-                let entry_count = info.nr_entries.into();
-                if reader.available_bytes() == 0 && entry_count > 0 {
+                if reader.available_bytes() == 0 && entry_count > 0
+                    || entry_count > reader.available_bytes() / size_of::<virtio_gpu_mem_entry>()
+                {
+                    // Bail early if we already know the loop will fail because cmd is malformed
                     return Err(GpuCommandDecodeError::DescriptorReadFailed);
                 }
+                if entry_count > 262144 {
+                    return Err(TooBig("CREATE_BLOB entries", entry_count));
+                }
 
-                let mut vecs = Vec::with_capacity(entry_count as usize);
+                let mut vecs = Vec::with_capacity(entry_count);
                 for _ in 0..entry_count {
                     match reader.read_obj::<virtio_gpu_mem_entry>() {
                         Ok(entry) => {
