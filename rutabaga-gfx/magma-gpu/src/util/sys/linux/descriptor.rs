@@ -177,7 +177,7 @@ impl FromRawDescriptor for OwnedDescriptor {
     // stays valid for the lifetime of Self
     unsafe fn from_raw_descriptor(descriptor: RawDescriptor) -> Self {
         OwnedDescriptor {
-            owned: OwnedFd::from_raw_fd(descriptor),
+            owned: unsafe { OwnedFd::from_raw_fd(descriptor) },
         }
     }
 }
@@ -205,7 +205,7 @@ impl FromRawDescriptor for File {
     // It is caller's responsibility to ensure that the descriptor is valid and
     // stays valid for the lifetime of Self
     unsafe fn from_raw_descriptor(descriptor: RawDescriptor) -> Self {
-        File::from_raw_fd(descriptor)
+        unsafe { File::from_raw_fd(descriptor) }
     }
 }
 

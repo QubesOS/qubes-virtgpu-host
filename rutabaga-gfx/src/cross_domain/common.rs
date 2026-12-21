@@ -52,7 +52,6 @@ pub enum CrossDomainItem {
     WaylandReadPipe(ReadPipe),
     WaylandWritePipe(WritePipe),
     Event(Arc<EventWaiter>, Arc<EventSignaler>),
-    RegularFile(OwnedDescriptor),
     Socket(OwnedDescriptor),
 }
 

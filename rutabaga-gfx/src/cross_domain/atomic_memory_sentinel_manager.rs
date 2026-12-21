@@ -9,27 +9,23 @@
 //! providing a clean interface for creating, signaling, and destroying memory watchers.
 
 use std::collections::BTreeMap as Map;
-use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
 use log::info;
-use magma_gpu::util::create_event_pair;
 use magma_gpu::util::AtomicMemorySentinel;
 use magma_gpu::util::Error as MagmaGpuError;
 use magma_gpu::util::EventSignaler;
 use magma_gpu::util::EventWaiter;
-use magma_gpu::util::MemoryMapping;
 
 use crate::rutabaga_utils::RutabagaError;
 use crate::rutabaga_utils::RutabagaResult;
-use crate::rutabaga_utils::RUTABAGA_MAP_ACCESS_RW;
-use crate::rutabaga_utils::RUTABAGA_MAP_CACHE_CACHED;
 
 use super::cross_domain_protocol::CrossDomainSignalAtomicMemorySentinel;
 
 /// Thread worker for monitoring atomic memory changes.
+#[allow(dead_code)]
 struct AtomicMemorySentinelThread {
     sentinel: Arc<AtomicMemorySentinel>,
     shutdown: Arc<AtomicBool>,
@@ -37,6 +33,7 @@ struct AtomicMemorySentinelThread {
     initial_value: u32,
 }
 
+#[allow(dead_code)]
 impl AtomicMemorySentinelThread {
     fn new(
         sentinel: Arc<AtomicMemorySentinel>,

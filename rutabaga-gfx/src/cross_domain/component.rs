@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use magma_gpu::util::Error as MagmaGpuError;
-use magma_gpu::util::Handle as MagmaGpuHandle;
 use magma_gpu::util::Tube;
 use zerocopy::IntoBytes;
 
@@ -28,7 +27,6 @@ use crate::rutabaga_utils::RutabagaPath;
 use crate::rutabaga_utils::RutabagaResult;
 use crate::rutabaga_utils::RUTABAGA_BLOB_FLAG_USE_MAPPABLE;
 use crate::rutabaga_utils::RUTABAGA_BLOB_MEM_GUEST;
-use crate::rutabaga_utils::RUTABAGA_BLOB_MEM_HOST3D;
 use crate::rutabaga_utils::RUTABAGA_IMPORT_FLAG_RESOURCE_EXISTS;
 use crate::rutabaga_utils::RUTABAGA_MAP_ACCESS_RW;
 use crate::rutabaga_utils::RUTABAGA_MAP_CACHE_CACHED;
@@ -95,8 +93,6 @@ impl RutabagaComponent for CrossDomain {
         Ok(RutabagaResource {
             resource_id,
             handle: None,
-            blob_mem: resource_create_blob.blob_mem,
-            blob_flags: resource_create_blob.blob_flags,
             map_info: None,
             plane_info: None,
             backing_iovecs: iovec_opt,
@@ -150,8 +146,6 @@ impl RutabagaComponent for CrossDomain {
         Ok(Some(RutabagaResource {
             resource_id,
             handle: Some(Arc::new(mesa_handle)),
-            blob_mem: RUTABAGA_BLOB_MEM_HOST3D,
-            blob_flags: RUTABAGA_BLOB_FLAG_USE_MAPPABLE,
             map_info: Some(RUTABAGA_MAP_CACHE_CACHED | RUTABAGA_MAP_ACCESS_RW),
             plane_info: None,
             backing_iovecs: None,

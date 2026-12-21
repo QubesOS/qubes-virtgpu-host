@@ -58,7 +58,6 @@ use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_ASSIGN_SOCKET_U
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_CREATE_ATOMIC_MEMORY_SENTINEL;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_DESTROY_ATOMIC_MEMORY_SENTINEL;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_GET_IMAGE_REQUIREMENTS;
-use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_IMPORT_VIRTIOFS_HANDLE;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_INIT;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_POLL;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_READ_CREATE_EVENT;
@@ -67,7 +66,6 @@ use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_SIGNAL_ATOMIC_M
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_WRITE;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_ID_TYPE_READ_PIPE;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_ID_TYPE_VIRTGPU_BLOB;
-use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_ID_TYPE_VIRTIO_FS_BLOB;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_MAX_IDENTIFIERS;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_QUERY_RING;
 use crate::cross_domain::worker::CrossDomainWorker;
@@ -274,7 +272,7 @@ impl CrossDomainContext {
         &mut self,
         cmd_get_reqs: &CrossDomainGetImageRequirements,
     ) -> RutabagaResult<()> {
-        let (drm_format, strides, offsets, size) = compute_image_requirements(
+        let (_, strides, offsets, size) = compute_image_requirements(
             cmd_get_reqs.width,
             cmd_get_reqs.height,
             cmd_get_reqs.drm_format,
@@ -385,14 +383,6 @@ impl CrossDomainContext {
                 // the read pipe can receive subsequent hang-up events.
                 write_pipe_opt = Some(write_pipe);
                 read_pipe_id_opt = Some(read_pipe_id);
-            } else if *identifier_type == CROSS_DOMAIN_ID_TYPE_VIRTIO_FS_BLOB {
-                if let Some(CrossDomainItem::RegularFile(file)) =
-                    self.item_state.lock().unwrap().table.remove(identifier)
-                {
-                    descriptors.push(file);
-                } else {
-                    return Err(RutabagaError::InvalidCrossDomainItemId);
-                }
             } else {
                 // Don't know how to handle anything else yet.
                 return Err(RutabagaError::InvalidCrossDomainItemType);
@@ -576,8 +566,6 @@ impl CrossDomainContext {
         RutabagaResource {
             resource_id,
             handle: None,
-            blob_mem: resource_create_blob.blob_mem,
-            blob_flags: resource_create_blob.blob_flags,
             map_info: None,
             plane_info: None,
             backing_iovecs: Some(iovecs),
@@ -609,8 +597,6 @@ impl CrossDomainContext {
         Ok(RutabagaResource {
             resource_id,
             handle: Some(Arc::new(handle.into())),
-            blob_mem: resource_create_blob.blob_mem,
-            blob_flags: resource_create_blob.blob_flags,
             map_info: Some(map_info),
             plane_info: None,
             backing_iovecs: Some(vec![RutabagaIovec {
@@ -638,8 +624,6 @@ impl CrossDomainContext {
         Ok(RutabagaResource {
             resource_id,
             handle: Some(Arc::new(handle.into())),
-            blob_mem: resource_create_blob.blob_mem,
-            blob_flags: resource_create_blob.blob_flags,
             map_info,
             plane_info: None,
             backing_iovecs: None,
@@ -685,8 +669,6 @@ impl CrossDomainContext {
         Ok(RutabagaResource {
             resource_id,
             handle: Some(Arc::new(hnd)),
-            blob_mem: resource_create_blob.blob_mem,
-            blob_flags: resource_create_blob.blob_flags,
             map_info: Some(reqs.map_info | RUTABAGA_MAP_ACCESS_RW),
             plane_info: Some(plane_info),
             backing_iovecs: None,

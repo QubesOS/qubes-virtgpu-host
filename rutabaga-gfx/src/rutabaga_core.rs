@@ -31,7 +31,7 @@ use crate::rutabaga_utils::RUTABAGA_CAPSET_DRM;
 use crate::rutabaga_utils::RUTABAGA_CONTEXT_INIT_CAPSET_ID_MASK;
 use crate::rutabaga_utils::RUTABAGA_FLAG_FENCE_HOST_SHAREABLE;
 use crate::rutabaga_utils::RUTABAGA_FLAG_INFO_RING_IDX;
-#[cfg(feature = "virgl_renderer")]
+use crate::rutabaga_utils::VirglRendererFlags;
 use crate::virgl_renderer::VirglRenderer;
 use crate::RutabagaPaths;
 
@@ -870,7 +870,13 @@ impl RutabagaBuilder {
             };
         };
 
-        self.default_component = RutabagaComponentType::CrossDomain;
+        if total_capset_mask != 0 {
+            if capset_enabled(RUTABAGA_CAPSET_DRM) {
+                self.default_component = RutabagaComponentType::VirglRenderer;
+            } else {
+                self.default_component = RutabagaComponentType::CrossDomain;
+            }
+        }
 
         {
             let has_local = local_capset_enabled(RUTABAGA_CAPSET_CROSS_DOMAIN)
@@ -891,6 +897,19 @@ impl RutabagaBuilder {
         }
 
         if capset_enabled(RUTABAGA_CAPSET_DRM) {
+            let flags = VirglRendererFlags::from_bits(
+                VirglRendererFlags::THREAD_SYNC
+                    | VirglRendererFlags::ASYNC_FENCE_CB
+                    | VirglRendererFlags::DRM
+                    | VirglRendererFlags::NO_VIRGL,
+            );
+            let component = VirglRenderer::init(
+                flags,
+                self.fence_handler.clone(),
+                None, // render_server_fd
+                self.paths.clone(),
+            )?;
+            rutabaga_components.insert(RutabagaComponentType::VirglRenderer, component);
             push_capset(RUTABAGA_CAPSET_DRM);
         }
 

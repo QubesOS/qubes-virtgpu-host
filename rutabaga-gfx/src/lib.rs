@@ -11,12 +11,10 @@ mod cross_domain;
 mod generated;
 #[macro_use]
 mod macros;
-#[cfg(feature = "virgl_renderer")]
 mod renderer_utils;
 mod resource;
 mod rutabaga_core;
 mod rutabaga_utils;
-#[cfg(feature = "virgl_renderer")]
 mod virgl_renderer;
 
 pub use magma_gpu::util::AsRawDescriptor as RutabagaAsRawDescriptor;

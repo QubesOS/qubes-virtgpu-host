@@ -5,14 +5,10 @@
 //! virgl_renderer: Handles 3D virtio-gpu hypercalls using virglrenderer.
 //! External code found at <https://gitlab.freedesktop.org/virgl/virglrenderer/>.
 
-#![cfg(feature = "virgl_renderer")]
-
 use std::ffi::CStr;
 use std::fs::canonicalize;
 use std::fs::OpenOptions;
 use std::io::Error as SysError;
-use std::io::IoSlice;
-use std::io::IoSliceMut;
 use std::mem::size_of;
 use std::mem::ManuallyDrop;
 use std::os::raw::c_char;
@@ -43,19 +39,15 @@ use magma_gpu::util::RawMapping;
 use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_MEM_DMABUF;
 use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_MEM_OPAQUE_FD;
 use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_MEM_SHM;
-#[cfg(virgl_renderer_unstable)]
 use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_SIGNAL_SYNC_FD;
 
 use crate::generated::virgl_renderer_bindings::*;
-use crate::RutabagaHandle;
 use crate::renderer_utils::ret_to_res;
 use crate::renderer_utils::RutabagaCookie;
-use crate::renderer_utils::VirglBox;
+use crate::resource::PlaneInfo;
 use crate::resource::RutabagaResource;
 use crate::rutabaga_core::RutabagaComponent;
 use crate::rutabaga_core::RutabagaContext;
-use crate::rutabaga_utils::Resource3DInfo;
-use crate::rutabaga_utils::ResourceCreate3D;
 use crate::rutabaga_utils::ResourceCreateBlob;
 use crate::rutabaga_utils::RutabagaComponentType;
 use crate::rutabaga_utils::RutabagaError;
@@ -63,12 +55,12 @@ use crate::rutabaga_utils::RutabagaFence;
 use crate::rutabaga_utils::RutabagaFenceHandler;
 use crate::rutabaga_utils::RutabagaIovec;
 use crate::rutabaga_utils::RutabagaResult;
-use crate::rutabaga_utils::Transfer3D;
 use crate::rutabaga_utils::VirglRendererFlags;
 use crate::rutabaga_utils::RUTABAGA_FLAG_FENCE;
 use crate::rutabaga_utils::RUTABAGA_FLAG_FENCE_HOST_SHAREABLE;
 use crate::rutabaga_utils::RUTABAGA_FLAG_INFO_RING_IDX;
 use crate::rutabaga_utils::RUTABAGA_MAP_ACCESS_RW;
+use crate::RutabagaHandle;
 use crate::RutabagaPath;
 use crate::RutabagaPaths;
 use crate::RUTABAGA_PATH_TYPE_GPU;
@@ -129,8 +121,10 @@ unsafe fn import_dmabuf(
     dmabuf_fd: OwnedDescriptor,
 ) -> RutabagaResult<()> {
     let fd = dmabuf_fd.as_raw_descriptor();
-    let size = libc::lseek64(fd, 0, libc::SEEK_END) as u64;
-    libc::lseek64(fd, 0, libc::SEEK_SET);
+    // SAFETY: lseek is fine
+    let size = unsafe { libc::lseek64(fd, 0, libc::SEEK_END) } as u64;
+    // SAFETY: lseek is fine
+    unsafe { libc::lseek64(fd, 0, libc::SEEK_SET) };
     let args = virgl_renderer_resource_import_blob_args {
         res_handle: resource_id,
         blob_mem,
@@ -138,7 +132,7 @@ unsafe fn import_dmabuf(
         fd,
         size,
     };
-    let ret = virgl_renderer_resource_import_blob(&args);
+    let ret = unsafe { virgl_renderer_resource_import_blob(&args) };
     if ret != 0 {
         return ret_to_res(ret);
     }
@@ -152,7 +146,7 @@ fn import_resource(resource: &mut RutabagaResource) -> RutabagaResult<()> {
     }
 
     #[cfg(target_os = "linux")]
-    if let Some(mesa_handle) = resource.handle.as_ref().and_then(|h| h.as_mesa_handle()) {
+    if let Some(mesa_handle) = resource.handle.as_ref() {
         if mesa_handle.handle_type == MAGMA_GPU_HANDLE_TYPE_MEM_DMABUF {
             let dmabuf_fd = mesa_handle
                 .os_handle
@@ -161,7 +155,13 @@ fn import_resource(resource: &mut RutabagaResource) -> RutabagaResult<()> {
 
             // SAFETY:
             // Safe because we are being passed a valid fd
-            let _ = unsafe { import_dmabuf(resource.resource_id, resource.blob_mem, dmabuf_fd) };
+            let _ = unsafe {
+                import_dmabuf(
+                    resource.resource_id,
+                    VIRGL_RENDERER_BLOB_MEM_GUEST_VRAM,
+                    dmabuf_fd,
+                )
+            };
             // import_blob can fail if we've previously imported this resource,
             // so because of the re-import case we must still fall through to the
             // virgl_renderer_ctx_attach_resource() call.
@@ -175,25 +175,20 @@ fn import_resource(resource: &mut RutabagaResource) -> RutabagaResult<()> {
 
 #[allow(unused_variables)]
 fn export_fence_internal(fence_id: u64) -> RutabagaResult<MagmaGpuHandle> {
-    #[cfg(virgl_renderer_unstable)]
-    {
-        let mut fd: i32 = 0;
-        // SAFETY:
-        // Safe because the parameters are stack variables of the correct type.
-        let ret = unsafe { virgl_renderer_export_fence(fence_id, &mut fd) };
-        ret_to_res(ret)?;
+    let mut fd: i32 = 0;
+    // SAFETY:
+    // Safe because the parameters are stack variables of the correct type.
+    let ret = unsafe { virgl_renderer_export_fence(fence_id, &mut fd) };
+    ret_to_res(ret)?;
 
-        // SAFETY:
-        // Safe because the FD was just returned by a successful virglrenderer call so it must
-        // be valid and owned by us.
-        let fence = unsafe { OwnedDescriptor::from_raw_descriptor(fd) };
-        Ok(MagmaGpuHandle {
-            os_handle: fence,
-            handle_type: MAGMA_GPU_HANDLE_TYPE_SIGNAL_SYNC_FD,
-        })
-    }
-    #[cfg(not(virgl_renderer_unstable))]
-    Err(MagmaGpuError::Unsupported.into())
+    // SAFETY:
+    // Safe because the FD was just returned by a successful virglrenderer call so it must
+    // be valid and owned by us.
+    let fence = unsafe { OwnedDescriptor::from_raw_descriptor(fd) };
+    Ok(MagmaGpuHandle {
+        os_handle: fence,
+        handle_type: MAGMA_GPU_HANDLE_TYPE_SIGNAL_SYNC_FD,
+    })
 }
 
 impl RutabagaContext for VirglRendererContext {
@@ -206,26 +201,10 @@ impl RutabagaContext for VirglRendererContext {
         if !shareable_fences.is_empty() {
             return Err(MagmaGpuError::Unsupported.into());
         }
-        #[cfg(not(virgl_renderer_unstable))]
-        if !fence_ids.is_empty() {
-            return Err(MagmaGpuError::Unsupported.into());
-        }
         if commands.len() % size_of::<u32>() != 0 {
             return Err(RutabagaError::InvalidCommandSize(commands.len()));
         }
         let dword_count = (commands.len() / size_of::<u32>()) as i32;
-        #[cfg(not(virgl_renderer_unstable))]
-        // SAFETY:
-        // Safe because the context and buffer are valid and virglrenderer will have been
-        // initialized if there are Context instances.
-        let ret = unsafe {
-            virgl_renderer_submit_cmd(
-                commands.as_mut_ptr() as *mut c_void,
-                self.ctx_id as i32,
-                dword_count,
-            )
-        };
-        #[cfg(virgl_renderer_unstable)]
         // SAFETY:
         // Safe because the context and buffers are valid and virglrenderer will have been
         // initialized if there are Context instances.
@@ -507,7 +486,6 @@ impl VirglRenderer {
         let cookie = Box::into_raw(Box::new(RutabagaCookie {
             render_server_fd,
             fence_handler: Some(fence_handler.clone()),
-            debug_handler: None,
             rutabaga_paths,
         }));
 
@@ -540,70 +518,21 @@ impl VirglRenderer {
         Ok(map_info | RUTABAGA_MAP_ACCESS_RW)
     }
 
-    fn query(&self, resource_id: u32) -> RutabagaResult<Resource3DInfo> {
+    fn query(&self, resource_id: u32) -> RutabagaResult<PlaneInfo> {
         let query = export_query(resource_id)?;
         if query.out_num_fds == 0 {
             return Err(MagmaGpuError::Unsupported.into());
         }
 
         // virglrenderer unfortunately doesn't return the width or height, so map to zero.
-        Ok(Resource3DInfo {
-            width: 0,
-            height: 0,
-            drm_fourcc: query.out_fourcc,
+        Ok(PlaneInfo {
             strides: query.out_strides,
             offsets: query.out_offsets,
             modifier: query.out_modifier,
         })
     }
 
-    #[cfg(all(target_os = "android", virgl_renderer_unstable))]
-    fn export_ahb(&self, resource_id: u32) -> RutabagaResult<Option<Arc<RutabagaHandle>>> {
-        use std::os::fd::IntoRawFd;
-        use std::ptr::NonNull;
-
-        use nativewindow::AhbInfo as NativeAhbInfo;
-        use nativewindow::HardwareBuffer;
-
-        use crate::handle::AhbInfo;
-
-        let mut ahb_ptr: *mut c_void = null_mut();
-        // SAFETY:
-        // Safe because `ahb_ptr` is a valid stack pointer; on success (`0`),
-        // `virgl_renderer_resource_export_ahb` returns an acquired AHardwareBuffer reference.
-        let ret = unsafe { virgl_renderer_resource_export_ahb(resource_id, &mut ahb_ptr) };
-        if ret != 0 {
-            return Ok(None);
-        }
-
-        let buffer_ptr = NonNull::new(ahb_ptr).ok_or(RutabagaError::InvalidResourceId)?;
-        // SAFETY:
-        // Safe because `buffer_ptr` is non-null and its acquired reference is adopted by
-        // `from_raw`.
-        let buffer = unsafe { HardwareBuffer::from_raw(buffer_ptr.cast()) };
-        let ahb_info = NativeAhbInfo::try_from(buffer).map_err(|_| MagmaGpuError::Unsupported)?;
-        let fds = ahb_info
-            .fds
-            .into_iter()
-            .map(|fd| {
-                // SAFETY:
-                // Safe because each `OwnedFd` in `ahb_info.fds` is valid and uniquely owned.
-                unsafe { OwnedDescriptor::from_raw_descriptor(fd.into_raw_fd()) }
-            })
-            .collect();
-
-        Ok(Some(Arc::new(RutabagaHandle::from(AhbInfo {
-            fds,
-            metadata: ahb_info.data,
-        }))))
-    }
-
     fn export_blob(&self, resource_id: u32) -> RutabagaResult<Arc<RutabagaHandle>> {
-        #[cfg(all(target_os = "android", virgl_renderer_unstable))]
-        if let Some(handle) = self.export_ahb(resource_id)? {
-            return Ok(handle);
-        }
-
         let mut fd_type = 0;
         let mut fd = -1;
         // TODO(b/315870313): Add safety comment
@@ -716,103 +645,6 @@ impl RutabagaComponent for VirglRenderer {
         None
     }
 
-    fn create_3d(
-        &self,
-        resource_id: u32,
-        resource_create_3d: ResourceCreate3D,
-    ) -> RutabagaResult<RutabagaResource> {
-        if self.no_virgl {
-            return RutabagaResource::new_2d(
-                resource_id,
-                resource_create_3d,
-                RutabagaComponentType::VirglRenderer,
-            );
-        }
-
-        let mut args = virgl_renderer_resource_create_args {
-            handle: resource_id,
-            target: resource_create_3d.target,
-            format: resource_create_3d.format,
-            bind: resource_create_3d.bind,
-            width: resource_create_3d.width,
-            height: resource_create_3d.height,
-            depth: resource_create_3d.depth,
-            array_size: resource_create_3d.array_size,
-            last_level: resource_create_3d.last_level,
-            nr_samples: resource_create_3d.nr_samples,
-            flags: resource_create_3d.flags,
-        };
-
-        // SAFETY:
-        // Safe because virglrenderer is initialized by now, and the return value is checked before
-        // returning a new resource. The backing buffers are not supplied with this call.
-        let ret = unsafe { virgl_renderer_resource_create(&mut args, null_mut(), 0) };
-        ret_to_res(ret)?;
-
-        let mut resource_handle: Option<Arc<RutabagaHandle>> = self.export_blob(resource_id).ok();
-        let mut resource_info_3d: Option<Resource3DInfo> = self.query(resource_id).ok();
-
-        // Fallback if export_blob and query both fail to return a DMABUF handle or 3D info.
-        if resource_handle.is_none() && resource_info_3d.is_none() {
-            let mut info_ext = Default::default();
-
-            // SAFETY: virglrenderer is initialized; info_ext is a valid pointer.
-            // Function writes into info_ext but does not retain the pointer after returning.
-            let ret_info =
-                unsafe { virgl_renderer_resource_get_info_ext(resource_id as i32, &mut info_ext) };
-
-            if ret_info == 0 {
-                // Successfully got info_ext, now try to get the FD.
-                let mut fd = -1;
-
-                // SAFETY: virglrenderer is initialized; tex_id is from valid resource.
-                // fd is written by the call and remains owned by the caller.
-                let ret_fd =
-                    unsafe { virgl_renderer_get_fd_for_texture(info_ext.base.tex_id, &mut fd) };
-
-                if ret_fd == 0 && fd >= 0 {
-                    // Successfully got DMABUF FD.
-                    let fourcc: u32 = info_ext.base.drm_fourcc as u32;
-
-                    // SAFETY: `fd` is validated to be >= 0 and uniquely owned.
-                    let owned_fd =
-                        unsafe { OwnedDescriptor::from_raw_descriptor(fd as RawDescriptor) };
-
-                    resource_handle = Some(Arc::new(
-                        MagmaGpuHandle {
-                            os_handle: owned_fd,
-                            handle_type: MAGMA_GPU_HANDLE_TYPE_MEM_DMABUF,
-                        }
-                        .into(),
-                    ));
-                    resource_info_3d = Some(Resource3DInfo {
-                        width: info_ext.base.width,
-                        height: info_ext.base.height,
-                        drm_fourcc: fourcc,
-                        strides: [info_ext.base.stride, 0, 0, 0], // Assuming single plane
-                        offsets: [0, 0, 0, 0],                    // Assuming single plane
-                        modifier: info_ext.modifiers,
-                    });
-                }
-            }
-        }
-
-        Ok(RutabagaResource {
-            resource_id,
-            handle: resource_handle,
-            blob_mem: 0,
-            blob_flags: 0,
-            map_info: None,
-            info_2d: None,
-            info_3d: resource_info_3d,
-            vulkan_info: None,
-            backing_iovecs: None,
-            component_mask: 1 << (RutabagaComponentType::VirglRenderer as u8),
-            size: 0,
-            mapping: None,
-        })
-    }
-
     fn attach_backing(
         &self,
         resource_id: u32,
@@ -853,108 +685,6 @@ impl RutabagaComponent for VirglRenderer {
         }
     }
 
-    fn transfer_write(
-        &self,
-        ctx_id: u32,
-        resource: &mut RutabagaResource,
-        transfer: Transfer3D,
-        buf: Option<IoSlice>,
-    ) -> RutabagaResult<()> {
-        if resource.info_2d.is_some() {
-            return resource.transfer_write_2d(transfer, buf);
-        }
-
-        if transfer.is_empty() {
-            return Ok(());
-        }
-
-        if buf.is_some() {
-            return Err(MagmaGpuError::Unsupported.into());
-        }
-
-        let mut transfer_box = VirglBox {
-            x: transfer.x,
-            y: transfer.y,
-            z: transfer.z,
-            w: transfer.w,
-            h: transfer.h,
-            d: transfer.d,
-        };
-
-        // SAFETY:
-        // Safe because only stack variables of the appropriate type are used.
-        let ret = unsafe {
-            virgl_renderer_transfer_write_iov(
-                resource.resource_id,
-                ctx_id,
-                transfer.level as i32,
-                transfer.stride,
-                transfer.layer_stride,
-                &mut transfer_box as *mut VirglBox as *mut virgl_box,
-                transfer.offset,
-                null_mut(),
-                0,
-            )
-        };
-        ret_to_res(ret)
-    }
-
-    fn transfer_read(
-        &self,
-        ctx_id: u32,
-        resource: &mut RutabagaResource,
-        transfer: Transfer3D,
-        buf: Option<IoSliceMut>,
-    ) -> RutabagaResult<()> {
-        if resource.info_2d.is_some() {
-            return resource.transfer_read_2d(transfer, buf);
-        }
-
-        if transfer.is_empty() {
-            return Ok(());
-        }
-
-        let mut transfer_box = VirglBox {
-            x: transfer.x,
-            y: transfer.y,
-            z: transfer.z,
-            w: transfer.w,
-            h: transfer.h,
-            d: transfer.d,
-        };
-
-        let mut iov = RutabagaIovec {
-            base: null_mut(),
-            len: 0,
-        };
-
-        let (iovecs, num_iovecs) = match buf {
-            Some(mut buf) => {
-                iov.base = buf.as_mut_ptr() as *mut c_void;
-                iov.len = buf.len();
-                (&mut iov as *mut RutabagaIovec as *mut iovec, 1)
-            }
-            None => (null_mut(), 0),
-        };
-
-        // SAFETY:
-        // Safe because only stack variables of the appropriate type are used.
-        let ret = unsafe {
-            virgl_renderer_transfer_read_iov(
-                resource.resource_id,
-                ctx_id,
-                transfer.level,
-                transfer.stride,
-                transfer.layer_stride,
-                &mut transfer_box as *mut VirglBox as *mut virgl_box,
-                transfer.offset,
-                iovecs,
-                num_iovecs,
-            )
-        };
-        ret_to_res(ret)
-    }
-
     #[allow(unused_variables)]
     fn create_blob(
         &mut self,
@@ -966,7 +696,6 @@ impl RutabagaComponent for VirglRenderer {
     ) -> RutabagaResult<RutabagaResource> {
         #[cfg(target_os = "linux")]
         if let Some(handle) = handle_opt {
-            let handle: MagmaGpuHandle = handle.try_into()?;
             let map_access = handle
                 .os_handle
                 .determine_map_access_mode()
@@ -979,12 +708,8 @@ impl RutabagaComponent for VirglRenderer {
             return Ok(RutabagaResource {
                 resource_id,
                 handle: Some(Arc::new(handle.into())),
-                blob_mem: resource_create_blob.blob_mem,
-                blob_flags: resource_create_blob.blob_flags,
                 map_info: Some(map_access),
-                info_2d: None,
-                info_3d: None,
-                vulkan_info: None,
+                plane_info: None,
                 backing_iovecs: None,
                 component_mask: 1 << (RutabagaComponentType::VirglRenderer as u8),
                 size: resource_create_blob.size,
@@ -1020,12 +745,8 @@ impl RutabagaComponent for VirglRenderer {
         Ok(RutabagaResource {
             resource_id,
             handle: self.export_blob(resource_id).ok(),
-            blob_mem: resource_create_blob.blob_mem,
-            blob_flags: resource_create_blob.blob_flags,
             map_info: self.map_info(resource_id).ok(),
-            info_2d: None,
-            info_3d: self.query(resource_id).ok(),
-            vulkan_info: None,
+            plane_info: self.query(resource_id).ok(),
             backing_iovecs: iovec_opt,
             component_mask: 1 << (RutabagaComponentType::VirglRenderer as u8),
             size: resource_create_blob.size,

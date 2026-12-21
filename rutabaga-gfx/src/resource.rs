@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use magma_gpu::util::MemoryMapping;
 
-use crate::RutabagaHandle;
 use crate::rutabaga_utils::RutabagaIovec;
+use crate::RutabagaHandle;
 
 /// Plane layout information for a blob resource (strides, offsets, modifier).
 #[derive(Copy, Clone, Default)]
@@ -21,8 +21,6 @@ pub struct PlaneInfo {
 pub struct RutabagaResource {
     pub resource_id: u32,
     pub handle: Option<Arc<RutabagaHandle>>,
-    pub blob_mem: u32,
-    pub blob_flags: u32,
     pub map_info: Option<u32>,
     pub plane_info: Option<PlaneInfo>,
     pub backing_iovecs: Option<Vec<RutabagaIovec>>,

@@ -190,9 +190,9 @@ pub struct RutabagaPath {
 #[repr(u8)]
 #[derive(Copy, Clone, Eq, PartialEq, PartialOrd, Ord)]
 pub enum RutabagaComponentType {
-    NoneSelected,
-    VirglRenderer,
-    CrossDomain,
+    NoneSelected = 0,
+    VirglRenderer = 2,
+    CrossDomain = 4,
 }
 
 impl RutabagaComponentType {
@@ -236,3 +236,30 @@ impl<S> fmt::Debug for RutabagaHandler<S> {
 }
 
 pub type RutabagaFenceHandler = RutabagaHandler<RutabagaFence>;
+
+/// Flags for virglrenderer initialization.
+#[derive(Debug, Clone, Copy)]
+pub struct VirglRendererFlags {
+    bits: u32,
+}
+
+impl VirglRendererFlags {
+    pub const THREAD_SYNC: u32 = 2;
+    pub const ASYNC_FENCE_CB: u32 = 256;
+    pub const DRM: u32 = 1024;
+    pub const NO_VIRGL: u32 = 128;
+
+    pub const fn from_bits(bits: u32) -> Self {
+        Self { bits }
+    }
+
+    pub const fn uses_virgl(&self) -> bool {
+        self.bits & Self::NO_VIRGL == 0
+    }
+}
+
+impl From<VirglRendererFlags> for i32 {
+    fn from(flags: VirglRendererFlags) -> i32 {
+        flags.bits as i32
+    }
+}
