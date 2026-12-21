@@ -4,21 +4,25 @@
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap as Map;
 use std::convert::TryInto;
+use std::os::fd::AsFd;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread;
 
 use log::error;
 
+use rustix::fs::ftruncate;
+use rustix::fs::memfd_create;
+use rustix::fs::MemfdFlags;
+
 use magma_gpu::util::create_event_pair;
 use magma_gpu::util::create_pipe;
-use magma_gpu::util::AsBorrowedDescriptor;
 use magma_gpu::util::Error as MagmaGpuError;
 use magma_gpu::util::EventSignaler;
 use magma_gpu::util::Handle as MagmaGpuHandle;
+use magma_gpu::util::MagmaDescriptorExt;
 use magma_gpu::util::MemoryMapping;
 use magma_gpu::util::OwnedDescriptor;
-use magma_gpu::util::SharedMemory;
 use magma_gpu::util::Tube;
 use magma_gpu::util::TubeType;
 use magma_gpu::util::WaitContext;
@@ -215,7 +219,7 @@ impl CrossDomainContext {
             let wait_ctx = WaitContext::new()?;
             wait_ctx.add(
                 CROSS_DOMAIN_CONTEXT_CHANNEL_ID,
-                connection.as_borrowed_descriptor(),
+                connection.as_fd(),
             )?;
 
             let state = Arc::new(CrossDomainState::new(
@@ -348,12 +352,7 @@ impl CrossDomainContext {
 
                 let (read_pipe, write_pipe) = create_pipe()?;
 
-                descriptors.push(
-                    write_pipe
-                        .as_borrowed_descriptor()
-                        .try_clone()
-                        .map_err(MagmaGpuError::IoError)?,
-                );
+                descriptors.push(write_pipe.try_clone()?);
                 let read_pipe_id: u32 = add_item(
                     &self.item_state,
                     CrossDomainItem::WaylandReadPipe(read_pipe),
@@ -536,8 +535,12 @@ impl CrossDomainContext {
             .size
             .try_into()
             .map_err(MagmaGpuError::TryFromIntError)?;
-        let shm = SharedMemory::new("rutabaga_cross_domain_ring", resource_create_blob.size)?;
-        let os_handle: OwnedDescriptor = shm.into();
+        let os_handle = memfd_create(
+            c"rutabaga_cross_domain_ring",
+            MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+        )
+        .map_err(MagmaGpuError::from)?;
+        ftruncate(&os_handle, resource_create_blob.size).map_err(MagmaGpuError::from)?;
         let cloned_handle = os_handle.try_clone().map_err(MagmaGpuError::IoError)?;
         let map_info = RUTABAGA_MAP_CACHE_CACHED | RUTABAGA_MAP_ACCESS_RW;
         let mapping = MemoryMapping::from_safe_descriptor(cloned_handle, size, map_info)?;
@@ -604,9 +607,14 @@ impl CrossDomainContext {
         let hnd = match handle_opt {
             Some(handle) => handle,
             None => {
-                let shm = SharedMemory::new("rutabaga_cross_domain_blob", reqs.size)?;
+                let fd = memfd_create(
+                    c"rutabaga_cross_domain_blob",
+                    MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+                )
+                .map_err(MagmaGpuError::from)?;
+                ftruncate(&fd, reqs.size).map_err(MagmaGpuError::from)?;
                 MagmaGpuHandle {
-                    os_handle: shm.into(),
+                    os_handle: fd,
                     handle_type: MAGMA_GPU_HANDLE_TYPE_MEM_SHM,
                 }
                 .into()

@@ -1,6 +1,7 @@
 // Copyright 2026 Google
 // SPDX-License-Identifier: MIT
 
+use std::os::fd::AsFd;
 use std::os::fd::OwnedFd;
 
 use rustix::event::epoll;
@@ -11,7 +12,6 @@ use rustix::event::epoll::EventFlags;
 use rustix::event::Timespec;
 use rustix::io::Errno;
 
-use crate::util::OwnedDescriptor;
 use crate::util::Result;
 use crate::util::WaitEvent;
 use crate::util::WaitTimeout;
@@ -27,7 +27,7 @@ impl WaitContext {
         Ok(WaitContext { epoll_ctx: epoll })
     }
 
-    pub fn add(&self, connection_id: u64, descriptor: &OwnedDescriptor) -> Result<()> {
+    pub fn add(&self, connection_id: u64, descriptor: impl AsFd) -> Result<()> {
         epoll::add(
             &self.epoll_ctx,
             descriptor,
@@ -70,7 +70,7 @@ impl WaitContext {
         Ok(events)
     }
 
-    pub fn delete(&self, descriptor: &OwnedDescriptor) -> Result<()> {
+    pub fn delete(&self, descriptor: impl AsFd) -> Result<()> {
         epoll::delete(&self.epoll_ctx, descriptor)?;
         Ok(())
     }

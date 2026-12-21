@@ -336,9 +336,9 @@ impl Renderer {
     pub fn get_event_poll_fd(&self) -> Option<EventFd> {
         self.rutabaga.poll_descriptor().map(|fd| {
             // SAFETY: Safe, the fd should be valid, because Rutabaga guarantees it.
-            // into_raw_descriptor() returns a RawFd and makes sure SafeDescriptor::drop
+            // into_raw_fd() returns a RawFd and makes sure SafeDescriptor::drop
             // doesn't run.
-            unsafe { EventFd::from_raw_fd(fd.into_raw_descriptor()) }
+            unsafe { EventFd::from_raw_fd(fd.into_raw_fd()) }
         })
     }
 

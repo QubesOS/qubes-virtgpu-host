@@ -603,6 +603,7 @@ dependencies = [
  "magma-gpu",
  "pkg-config",
  "remain",
+ "rustix",
  "thiserror 1.0.69",
  "zerocopy",
 ]

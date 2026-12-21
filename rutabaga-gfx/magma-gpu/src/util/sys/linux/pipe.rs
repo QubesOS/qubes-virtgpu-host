@@ -2,16 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 use std::os::fd::AsFd;
+use std::os::fd::BorrowedFd;
 
 use rustix::io::read;
 use rustix::io::write;
 use rustix::pipe::pipe_with;
 use rustix::pipe::PipeFlags;
 
-use crate::util::AsBorrowedDescriptor;
-use crate::util::AsRawDescriptor;
 use crate::util::OwnedDescriptor;
-use crate::util::RawDescriptor;
 use crate::util::Result;
 
 pub struct ReadPipe {
@@ -41,9 +39,9 @@ impl ReadPipe {
     }
 }
 
-impl AsBorrowedDescriptor for ReadPipe {
-    fn as_borrowed_descriptor(&self) -> &OwnedDescriptor {
-        &self.descriptor
+impl AsFd for ReadPipe {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.descriptor.as_fd()
     }
 }
 
@@ -56,16 +54,14 @@ impl WritePipe {
         let bytes_written = write(self.descriptor.as_fd(), data)?;
         Ok(bytes_written)
     }
-}
 
-impl AsBorrowedDescriptor for WritePipe {
-    fn as_borrowed_descriptor(&self) -> &OwnedDescriptor {
-        &self.descriptor
+    pub fn try_clone(&self) -> Result<OwnedDescriptor> {
+        Ok(self.descriptor.try_clone()?)
     }
 }
 
-impl AsRawDescriptor for WritePipe {
-    fn as_raw_descriptor(&self) -> RawDescriptor {
-        self.descriptor.as_raw_descriptor()
+impl AsFd for WritePipe {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.descriptor.as_fd()
     }
 }

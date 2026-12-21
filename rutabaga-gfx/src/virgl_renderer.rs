@@ -28,11 +28,13 @@ use log::log;
 use log::warn;
 use log::Level;
 #[cfg(target_os = "linux")]
-use magma_gpu::util::AsRawDescriptor;
+use std::os::fd::AsRawFd;
+use std::os::fd::FromRawFd;
+use std::os::fd::IntoRawFd;
+
 use magma_gpu::util::Error as MagmaGpuError;
-use magma_gpu::util::FromRawDescriptor;
 use magma_gpu::util::Handle as MagmaGpuHandle;
-use magma_gpu::util::IntoRawDescriptor;
+use magma_gpu::util::MagmaDescriptorExt;
 use magma_gpu::util::OwnedDescriptor;
 use magma_gpu::util::RawDescriptor;
 use magma_gpu::util::RawMapping;
@@ -93,7 +95,7 @@ fn dup(rd: RawDescriptor) -> RutabagaResult<OwnedDescriptor> {
     //
     // Note that we are cloning the underlying raw descriptor since we have no guarantee of
     // its existence after this function returns.
-    let rd_as_safe_desc = ManuallyDrop::new(unsafe { OwnedDescriptor::from_raw_descriptor(rd) });
+    let rd_as_safe_desc = ManuallyDrop::new(unsafe { OwnedDescriptor::from_raw_fd(rd) });
 
     // We have to clone rd because we have no guarantee ownership was transferred (rd is
     // borrowed).
@@ -120,7 +122,7 @@ unsafe fn import_dmabuf(
     blob_mem: u32,
     dmabuf_fd: OwnedDescriptor,
 ) -> RutabagaResult<()> {
-    let fd = dmabuf_fd.as_raw_descriptor();
+    let fd = dmabuf_fd.as_raw_fd();
     // SAFETY: lseek is fine
     let size = unsafe { libc::lseek64(fd, 0, libc::SEEK_END) } as u64;
     // SAFETY: lseek is fine
@@ -184,7 +186,7 @@ fn export_fence_internal(fence_id: u64) -> RutabagaResult<MagmaGpuHandle> {
     // SAFETY:
     // Safe because the FD was just returned by a successful virglrenderer call so it must
     // be valid and owned by us.
-    let fence = unsafe { OwnedDescriptor::from_raw_descriptor(fd) };
+    let fence = unsafe { OwnedDescriptor::from_raw_fd(fd) };
     Ok(MagmaGpuHandle {
         os_handle: fence,
         handle_type: MAGMA_GPU_HANDLE_TYPE_SIGNAL_SYNC_FD,
@@ -334,7 +336,7 @@ extern "C" fn get_drm_fd(cookie: *mut c_void) -> c_int {
                     .ok()
                     // Convert file to raw fd, the ownership of the fd is
                     // transferred to virglrenderer.
-                    .map(|file| file.into_raw_descriptor() as c_int)
+                    .map(|file| file.into_raw_fd() as c_int)
                     .unwrap_or(DEFAULT_DRM_FD)
             }
             None => {
@@ -406,7 +408,7 @@ extern "C" fn get_server_fd(cookie: *mut c_void, version: u32) -> c_int {
         cookie
             .render_server_fd
             .take()
-            .map(|descriptor| descriptor.into_raw_descriptor() as c_int)
+            .map(|descriptor| descriptor.into_raw_fd() as c_int)
             .unwrap_or(-1)
     })
     .unwrap_or_else(|_| abort())
@@ -544,7 +546,7 @@ impl VirglRenderer {
         // SAFETY:
         // Safe because the FD was just returned by a successful virglrenderer
         // call so it must be valid and owned by us.
-        let handle = unsafe { OwnedDescriptor::from_raw_descriptor(fd as RawDescriptor) };
+        let handle = unsafe { OwnedDescriptor::from_raw_fd(fd as RawDescriptor) };
 
         let handle_type = match fd_type {
             VIRGL_RENDERER_BLOB_FD_TYPE_DMABUF => MAGMA_GPU_HANDLE_TYPE_MEM_DMABUF,

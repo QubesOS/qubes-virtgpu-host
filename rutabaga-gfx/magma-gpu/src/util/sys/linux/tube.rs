@@ -7,6 +7,7 @@ use std::io::IoSlice;
 use std::io::IoSliceMut;
 use std::mem::MaybeUninit;
 use std::os::fd::AsFd;
+use std::os::fd::BorrowedFd;
 use std::path::Path;
 
 use rustix::cmsg_space;
@@ -29,7 +30,6 @@ use rustix::net::SocketFlags;
 use rustix::net::SocketType;
 use rustix::path::Arg;
 
-use crate::util::AsBorrowedDescriptor;
 use crate::util::Error;
 use crate::util::OwnedDescriptor;
 use crate::util::Result as MagmaGpuResult;
@@ -161,8 +161,8 @@ impl Tube {
     }
 }
 
-impl AsBorrowedDescriptor for Tube {
-    fn as_borrowed_descriptor(&self) -> &OwnedDescriptor {
-        &self.socket
+impl AsFd for Tube {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.socket.as_fd()
     }
 }

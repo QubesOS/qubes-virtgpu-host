@@ -1,6 +1,8 @@
 // Copyright 2026 Google
 // SPDX-License-Identifier: MIT
 
+use std::os::fd::AsFd;
+use std::os::fd::BorrowedFd;
 use std::os::fd::OwnedFd;
 
 use rustix::event::eventfd;
@@ -8,7 +10,6 @@ use rustix::event::EventfdFlags;
 use rustix::io::read;
 use rustix::io::write;
 
-use crate::util::AsBorrowedDescriptor;
 use crate::util::Error;
 use crate::util::Handle;
 use crate::util::OwnedDescriptor;
@@ -33,7 +34,7 @@ pub struct EventWaiter {
 pub fn create_event_pair() -> MagmaGpuResult<(EventSignaler, EventWaiter)> {
     let owned: OwnedFd = eventfd(0, EventfdFlags::empty())?;
     let waiter = EventWaiter {
-        descriptor: owned.into(),
+        descriptor: owned,
     };
     let signaler = EventSignaler {
         descriptor: waiter.descriptor.try_clone()?,
@@ -125,14 +126,14 @@ impl From<EventWaiter> for Handle {
     }
 }
 
-impl AsBorrowedDescriptor for EventSignaler {
-    fn as_borrowed_descriptor(&self) -> &OwnedDescriptor {
-        &self.descriptor
+impl AsFd for EventSignaler {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.descriptor.as_fd()
     }
 }
 
-impl AsBorrowedDescriptor for EventWaiter {
-    fn as_borrowed_descriptor(&self) -> &OwnedDescriptor {
-        &self.descriptor
+impl AsFd for EventWaiter {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.descriptor.as_fd()
     }
 }

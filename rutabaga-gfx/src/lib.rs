@@ -17,17 +17,17 @@ mod rutabaga_core;
 mod rutabaga_utils;
 mod virgl_renderer;
 
-pub use magma_gpu::util::AsRawDescriptor as RutabagaAsRawDescriptor;
 pub use magma_gpu::util::Error::Unsupported as RutabagaUnsupported;
-pub use magma_gpu::util::FromRawDescriptor as RutabagaFromRawDescriptor;
 pub use magma_gpu::util::Handle as RutabagaMagmaHandle;
-pub use magma_gpu::util::IntoRawDescriptor as RutabagaIntoRawDescriptor;
 pub use magma_gpu::util::MappedRegion as RutabagaMappedRegion;
 pub use magma_gpu::util::OwnedDescriptor as RutabagaDescriptor;
 pub use magma_gpu::util::RawDescriptor as RutabagaRawDescriptor;
 pub use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_MEM_DMABUF as RUTABAGA_HANDLE_TYPE_MEM_DMABUF;
 pub use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_MEM_OPAQUE_FD as RUTABAGA_HANDLE_TYPE_MEM_OPAQUE_FD;
 pub use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_MEM_SHM as RUTABAGA_HANDLE_TYPE_MEM_SHM;
+pub use std::os::fd::AsRawFd as RutabagaAsRawDescriptor;
+pub use std::os::fd::FromRawFd as RutabagaFromRawDescriptor;
+pub use std::os::fd::IntoRawFd as RutabagaIntoRawDescriptor;
 
 pub use crate::rutabaga_core::calculate_capset_mask;
 pub use crate::rutabaga_core::calculate_capset_names;

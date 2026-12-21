@@ -5,11 +5,13 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use log::error;
-use magma_gpu::util::AsBorrowedDescriptor;
+use std::os::fd::AsFd;
+
 use magma_gpu::util::DescriptorType;
 use magma_gpu::util::Error as MagmaGpuError;
 use magma_gpu::util::EventWaiter;
 use magma_gpu::util::Handle as MagmaGpuHandle;
+use magma_gpu::util::MagmaDescriptorExt;
 use magma_gpu::util::WaitContext;
 use magma_gpu::util::WaitTimeout;
 use magma_gpu::util::WritePipe;
@@ -138,7 +140,7 @@ impl CrossDomainWorker {
 
                             // Zero bytes read indicates end-of-file on POSIX.
                             if event.hung_up && bytes_read == 0 {
-                                self.wait_ctx.delete(readpipe.as_borrowed_descriptor())?;
+                                self.wait_ctx.delete(readpipe.as_fd())?;
                             }
                         }
                         CrossDomainItem::Event(ref evt, _) => {
@@ -259,11 +261,11 @@ impl CrossDomainWorker {
     ) -> RutabagaResult<()> {
         self.wait_ctx.add(
             CROSS_DOMAIN_RESAMPLE_ID,
-            thread_resample_evt.as_borrowed_descriptor(),
+            thread_resample_evt.as_fd(),
         )?;
         self.wait_ctx.add(
             CROSS_DOMAIN_KILL_ID,
-            thread_kill_evt.as_borrowed_descriptor(),
+            thread_kill_evt.as_fd(),
         )?;
         let mut receive_buf: Vec<u8> = vec![0; CROSS_DOMAIN_MAX_SEND_RECV_SIZE];
 
@@ -289,7 +291,7 @@ impl CrossDomainWorker {
                     match item {
                         CrossDomainItem::WaylandReadPipe(read_pipe) => self
                             .wait_ctx
-                            .add(read_pipe_id as u64, read_pipe.as_borrowed_descriptor())?,
+                            .add(read_pipe_id as u64, read_pipe.as_fd())?,
                         _ => {
                             error!("Worker halting due to AddReadPipe type mismatch");
                             return Err(RutabagaError::InvalidCrossDomainItemType);
@@ -306,7 +308,7 @@ impl CrossDomainWorker {
                     match item {
                         CrossDomainItem::Event(waiter, _) => self
                             .wait_ctx
-                            .add(efd_id as u64, waiter.as_borrowed_descriptor())?,
+                            .add(efd_id as u64, waiter.as_fd())?,
                         _ => {
                             error!("Worker halting due to AddReadEvent type mismatch");
                             return Err(RutabagaError::InvalidCrossDomainItemType);

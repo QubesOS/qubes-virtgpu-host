@@ -1,24 +1,17 @@
 // Copyright 2026 Google
 // SPDX-License-Identifier: MIT
 
-mod descriptor;
 mod error;
 mod memory_mapping;
 mod sys;
 
 pub mod defines;
-pub mod shm;
 
 pub use defines::*;
-pub use descriptor::AsBorrowedDescriptor;
-pub use descriptor::AsRawDescriptor;
-pub use descriptor::FromRawDescriptor;
-pub use descriptor::IntoRawDescriptor;
 pub use error::Error;
 pub use error::Result;
 pub use memory_mapping::MemoryMapping;
-pub use shm::round_up_to_page_size;
-pub use shm::SharedMemory;
+pub use sys::platform::descriptor::MagmaDescriptorExt;
 pub use sys::platform::descriptor::OwnedDescriptor;
 pub use sys::platform::descriptor::RawDescriptor;
 pub use sys::platform::event::create_event_pair;
