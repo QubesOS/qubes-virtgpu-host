@@ -1,4 +1,4 @@
-**This is NOT used in Qubes YET. Xen support is in early development. Vendoring and dependency reduction might also be coming. Sandboxing will also be added before it is used in Qubes.**
+**This is NOT used in Qubes YET. But will be in the upcoming TECHNICAL PREVIEW of virtio-gpu support. Preview means preview, this is still in-development and not production quality.**
 
 # Qubes Virtio-GPU Device Server (qubes-virtgpu-host)
 
@@ -23,12 +23,67 @@ The supported guest/client counterpart is [wl-cross-domain-proxy]. (You probably
 
 `qubes-virtgpu-host` works with KVM-based VMMs that support a recent-enough `vhost-user` protocol, namely the `SHMEM_MAP` feature must be implemented (and its flag must have the final agreed-upon value of `0x0040_0000`!)
 
-[crosvm](https://crosvm.dev/) (at least the latest git version) works well:
+[crosvm](https://crosvm.dev/) (at least the latest git version) worked well, though not tested in a while:
 
-```shell
+```sh
 cargo run -- --socket-path /tmp/gpu.sock --capset cross-domain,drm &
 crosvm run --vhost-user gpu,max-queue-size=1024,socket=/tmp/gpu.sock # ...
 ```
+
+## Running on Xen
+
+`qubes-virtgpu-host` works with [qubes-vhost-frontend] and our patched Linux kernel (currently only [qubes-dev WIP]).
+We use guest memory buffers granted to the host, so lots of modifications related to that were implemented across the stack.
+
+It must be built with the Xen feature:
+
+```sh
+cargo build --release --features xen
+```
+
+Currently in development, these things need to be launched in different terminals:
+
+```sh
+sudo qubes-vhost-frontend
+```
+
+```sh
+qubes-virtgpu-host -c drm,cross-domain -s /tmp/owo/gpu.sock
+```
+
+```sh
+bus.sh DOMAIN_ID
+```
+
+where `bus.sh` is
+
+```sh
+#!/bin/bash
+D=$1
+DEV=16
+SIZE=4K
+TY=virtio-mmio
+
+xenstore-write /local/domain/$D/device/$TY/$DEV/state 0
+xenstore-chmod -r /local/domain/$D/device/$TY/$DEV w$D
+
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend /local/domain/$D/device/$TY/$DEV
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend-id $D # xxx
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/type $DEV
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/base 0x207000000 # well, depends..
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/size $SIZE
+xenstore-chmod -r /local/domain/0/backend/$TY/$D/$DEV r$D
+
+xenstore-write /local/domain/$D/device/$TY/$DEV/backend /local/domain/0/backend/$TY/$D/$DEV
+xenstore-write /local/domain/$D/device/$TY/$DEV/backend-id 0
+xenstore-write /local/domain/$D/device/$TY/$DEV/state 1
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/state 1
+```
+
+Proper Xen toolstack support for provisioning is coming very soon.
+
+[qubes-vhost-frontend]: https://github.com/QubesOS/qubes-vhost-frontend
+[qubes-dev WIP]: https://github.com/QubesOS/linux-next/commits/qubes-dev/
 
 ## License
 
