@@ -431,16 +431,17 @@ impl VhostUserGpuBackendInner {
             warn!("fenced async free");
         }
 
-        let add_to_queue = if flags & VIRTIO_GPU_FLAG_FENCE != 0 && async_free.is_none() {
-            let ring = match flags & VIRTIO_GPU_FLAG_INFO_RING_IDX {
-                0 => VirtioGpuRing::Global,
-                _ => VirtioGpuRing::ContextSpecific { ctx_id, ring_idx },
+        let add_to_queue =
+            if flags & VIRTIO_GPU_FLAG_FENCE != 0 && response.is_ok() && async_free.is_none() {
+                let ring = match flags & VIRTIO_GPU_FLAG_INFO_RING_IDX {
+                    0 => VirtioGpuRing::Global,
+                    _ => VirtioGpuRing::ContextSpecific { ctx_id, ring_idx },
+                };
+                debug!("Trying to process_fence for the command");
+                renderer.process_fence(ring, fence_id, head_index, response_len)
+            } else {
+                true
             };
-            debug!("Trying to process_fence for the command");
-            renderer.process_fence(ring, fence_id, head_index, response_len)
-        } else {
-            true
-        };
 
         if let Some(event_fd) = async_free {
             trace!("eventfd event {event_fd:?}");

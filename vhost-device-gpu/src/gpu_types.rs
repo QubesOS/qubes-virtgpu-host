@@ -10,6 +10,16 @@ pub enum VirtioGpuRing {
     ContextSpecific { ctx_id: u32, ring_idx: u8 },
 }
 
+impl VirtioGpuRing {
+    /// Context ID this ring belongs to, or None for the global ring.
+    pub fn ctx_id(&self) -> Option<u32> {
+        match self {
+            Self::Global => None,
+            Self::ContextSpecific { ctx_id, .. } => Some(*ctx_id),
+        }
+    }
+}
+
 pub struct FenceDescriptor {
     pub ring: VirtioGpuRing,
     pub fence_id: u64,

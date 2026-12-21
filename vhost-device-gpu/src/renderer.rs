@@ -260,6 +260,14 @@ impl Renderer {
 
     pub fn destroy_context(&mut self, ctx_id: u32) -> VirtioGpuResult {
         self.rutabaga.destroy_context(ctx_id)?;
+
+        let mut fence_state = self.fence_state.lock().unwrap();
+        fence_state
+            .descs
+            .retain(|d| d.ring.ctx_id() != Some(ctx_id));
+        fence_state
+            .completed_fences
+            .retain(|ring, _| ring.ctx_id() != Some(ctx_id));
         Ok(OkNoData)
     }
 

@@ -1216,6 +1216,21 @@ impl GpuResponse {
             Self::ErrInvalidParameter => VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER,
         }
     }
+
+    /// Returns whether the response is a successful one
+    pub const fn is_ok(&self) -> bool {
+        matches!(
+            self,
+            Self::OkNoData
+                | Self::OkDisplayInfo(_)
+                | Self::OkEdid { .. }
+                | Self::OkCapsetInfo { .. }
+                | Self::OkCapset(_)
+                | Self::OkResourcePlaneInfo { .. }
+                | Self::OkResourceUuid { .. }
+                | Self::OkMapInfo { .. }
+        )
+    }
 }
 
 #[cfg(test)]
