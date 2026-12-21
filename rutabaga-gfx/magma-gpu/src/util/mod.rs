@@ -1,7 +1,6 @@
 // Copyright 2026 Google
 // SPDX-License-Identifier: MIT
 
-mod atomic_memory_sentinel;
 mod descriptor;
 mod error;
 mod memory_mapping;
@@ -10,7 +9,6 @@ mod sys;
 pub mod defines;
 pub mod shm;
 
-pub use atomic_memory_sentinel::AtomicMemorySentinel;
 pub use defines::*;
 pub use descriptor::AsBorrowedDescriptor;
 pub use descriptor::AsRawDescriptor;

@@ -10,10 +10,8 @@ use magma_gpu::util::Error as MagmaGpuError;
 use magma_gpu::util::Tube;
 use zerocopy::IntoBytes;
 
-use crate::cross_domain::atomic_memory_sentinel_manager::AtomicMemorySentinelManager;
 use crate::cross_domain::context::CrossDomainContext;
 use crate::cross_domain::cross_domain_protocol::CrossDomainCapabilities;
-use crate::RutabagaHandle;
 use crate::resource::RutabagaResource;
 use crate::rutabaga_core::RutabagaComponent;
 use crate::rutabaga_core::RutabagaContext;
@@ -21,15 +19,12 @@ use crate::rutabaga_utils::ResourceCreateBlob;
 use crate::rutabaga_utils::RutabagaComponentType;
 use crate::rutabaga_utils::RutabagaFence;
 use crate::rutabaga_utils::RutabagaFenceHandler;
-use crate::rutabaga_utils::RutabagaImportData;
 use crate::rutabaga_utils::RutabagaIovec;
 use crate::rutabaga_utils::RutabagaPath;
 use crate::rutabaga_utils::RutabagaResult;
 use crate::rutabaga_utils::RUTABAGA_BLOB_FLAG_USE_MAPPABLE;
 use crate::rutabaga_utils::RUTABAGA_BLOB_MEM_GUEST;
-use crate::rutabaga_utils::RUTABAGA_IMPORT_FLAG_RESOURCE_EXISTS;
-use crate::rutabaga_utils::RUTABAGA_MAP_ACCESS_RW;
-use crate::rutabaga_utils::RUTABAGA_MAP_CACHE_CACHED;
+use crate::RutabagaHandle;
 
 /// The CrossDomain component contains a list of paths that the guest may connect to and the
 /// ability to allocate memory.
@@ -114,7 +109,6 @@ impl RutabagaComponent for CrossDomain {
             state: None,
             context_resources: Arc::new(Mutex::new(Default::default())),
             item_state: Arc::new(Mutex::new(Default::default())),
-            sentinel_manager: Arc::new(Mutex::new(AtomicMemorySentinelManager::new())),
             fence_handler,
             internal_sockets: self.internal_sockets.clone(),
             worker_thread: None,
@@ -129,29 +123,5 @@ impl RutabagaComponent for CrossDomain {
     fn create_fence(&mut self, fence: RutabagaFence) -> RutabagaResult<()> {
         self.fence_handler.call(fence);
         Ok(())
-    }
-
-    fn import(
-        &self,
-        resource_id: u32,
-        import_handle: RutabagaHandle,
-        import_data: RutabagaImportData,
-    ) -> RutabagaResult<Option<RutabagaResource>> {
-        if (import_data.flags & RUTABAGA_IMPORT_FLAG_RESOURCE_EXISTS) != 0 {
-            return Ok(None);
-        }
-
-        let mesa_handle = import_handle;
-
-        Ok(Some(RutabagaResource {
-            resource_id,
-            handle: Some(Arc::new(mesa_handle)),
-            map_info: Some(RUTABAGA_MAP_CACHE_CACHED | RUTABAGA_MAP_ACCESS_RW),
-            plane_info: None,
-            backing_iovecs: None,
-            component_mask: 1 << (RutabagaComponentType::CrossDomain as u8),
-            size: import_data.size,
-            mapping: None,
-        }))
     }
 }

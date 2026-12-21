@@ -26,14 +26,12 @@ use crate::cross_domain::common::CROSS_DOMAIN_KILL_ID;
 use crate::cross_domain::common::CROSS_DOMAIN_RESAMPLE_ID;
 use crate::cross_domain::cross_domain_protocol::CrossDomainReadWrite;
 use crate::cross_domain::cross_domain_protocol::CrossDomainSendReceive;
-use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_ATOMIC_MEMORY_SENTINEL_START;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_READ;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_RECEIVE;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_ID_TYPE_EVENT;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_ID_TYPE_SOCKET;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_ID_TYPE_VIRTGPU_BLOB;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_ID_TYPE_WRITE_PIPE;
-use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_PIPE_READ_START;
 use crate::rutabaga_utils::RutabagaError;
 use crate::rutabaga_utils::RutabagaFence;
 use crate::rutabaga_utils::RutabagaFenceHandler;
@@ -111,38 +109,6 @@ impl CrossDomainWorker {
                 }
                 CROSS_DOMAIN_KILL_ID => {
                     self.fence_handler.call(fence);
-                }
-                id if id >= CROSS_DOMAIN_ATOMIC_MEMORY_SENTINEL_START as u64
-                    && id < CROSS_DOMAIN_PIPE_READ_START as u64 =>
-                {
-                    let memory_watcher_id: u32 =
-                        id.try_into().map_err(MagmaGpuError::TryFromIntError)?;
-                    let mut manager = self.state.sentinel_manager.lock().unwrap();
-                    let mut remove = false;
-                    let mut fence_opt = Some(fence);
-
-                    if manager.is_shutdown(memory_watcher_id) {
-                        if let Some(evt) = manager.get_event(memory_watcher_id) {
-                            self.wait_ctx.delete(evt.as_borrowed_descriptor())?;
-                        }
-                        remove = true;
-                    } else if let Some(cmd_memory_watcher) =
-                        manager.handle_event(memory_watcher_id)?
-                    {
-                        self.state.write_to_ring(
-                            RingWrite::Write(cmd_memory_watcher, None),
-                            self.state.channel_ring_id,
-                        )?;
-                        self.fence_handler.call(fence_opt.take().unwrap());
-                    }
-
-                    if let Some(fence) = fence_opt {
-                        self.state.add_job(CrossDomainJob::HandleFence(fence));
-                    }
-
-                    if remove {
-                        manager.remove_watcher(memory_watcher_id);
-                    }
                 }
                 _ => {
                     let mut items = self.item_state.lock().unwrap();
@@ -346,10 +312,6 @@ impl CrossDomainWorker {
                             return Err(RutabagaError::InvalidCrossDomainItemType);
                         }
                     }
-                }
-                CrossDomainJob::AddAtomicMemorySentinel(id, recv) => {
-                    self.wait_ctx
-                        .add(id as u64, recv.as_borrowed_descriptor())?;
                 }
                 CrossDomainJob::Finish => return Ok(()),
             }

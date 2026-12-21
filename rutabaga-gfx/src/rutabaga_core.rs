@@ -16,30 +16,25 @@ use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_MEM_DMABUF;
 use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_MEM_SHM;
 
 use crate::cross_domain::CrossDomain;
-use crate::RutabagaHandle;
+use crate::resource::PlaneInfo;
+use crate::resource::RutabagaResource;
 use crate::rutabaga_utils::ResourceCreateBlob;
 use crate::rutabaga_utils::RutabagaComponentType;
 use crate::rutabaga_utils::RutabagaError;
 use crate::rutabaga_utils::RutabagaFence;
 use crate::rutabaga_utils::RutabagaFenceHandler;
-use crate::rutabaga_utils::RutabagaImportData;
 use crate::rutabaga_utils::RutabagaIovec;
 use crate::rutabaga_utils::RutabagaPath;
 use crate::rutabaga_utils::RutabagaResult;
+use crate::rutabaga_utils::VirglRendererFlags;
 use crate::rutabaga_utils::RUTABAGA_CAPSET_CROSS_DOMAIN;
 use crate::rutabaga_utils::RUTABAGA_CAPSET_DRM;
 use crate::rutabaga_utils::RUTABAGA_CONTEXT_INIT_CAPSET_ID_MASK;
 use crate::rutabaga_utils::RUTABAGA_FLAG_FENCE_HOST_SHAREABLE;
 use crate::rutabaga_utils::RUTABAGA_FLAG_INFO_RING_IDX;
-use crate::rutabaga_utils::VirglRendererFlags;
 use crate::virgl_renderer::VirglRenderer;
+use crate::RutabagaHandle;
 use crate::RutabagaPaths;
-
-/// Trait for looking up exported file descriptors from virtio-fs.
-///
-/// Allows VMMs to use different data structures and concurrency strategies.
-use crate::resource::PlaneInfo;
-use crate::resource::RutabagaResource;
 
 /// A RutabagaComponent is a building block of the Virtual Graphics Interface (VGI).  Each component
 /// on it's own is sufficient to virtualize graphics on many Google products.  These components wrap
@@ -77,15 +72,6 @@ pub trait RutabagaComponent: Send {
     /// necessary.
     fn poll_descriptor(&self) -> Option<OwnedDescriptor> {
         None
-    }
-
-    fn import(
-        &self,
-        _resource_id: u32,
-        _import_handle: RutabagaHandle,
-        _import_data: RutabagaImportData,
-    ) -> RutabagaResult<Option<RutabagaResource>> {
-        Err(MagmaGpuError::Unsupported.into())
     }
 
     /// Implementations must attach `vecs` to the resource.
@@ -402,33 +388,6 @@ impl Rutabaga {
     pub fn poll_descriptor(&self) -> Option<OwnedDescriptor> {
         let component = self.components.get(&self.default_component).or(None)?;
         component.poll_descriptor()
-    }
-
-    /// Creates and imports to a resource with the external `import_handle` and the `import_data`
-    /// metadata.
-    pub fn resource_import(
-        &mut self,
-        resource_id: u32,
-        import_handle: RutabagaHandle,
-        import_data: RutabagaImportData,
-    ) -> RutabagaResult<()> {
-        let component = self
-            .components
-            .get_mut(&self.default_component)
-            .ok_or(RutabagaError::InvalidComponent)?;
-
-        match component.import(resource_id, import_handle, import_data) {
-            Ok(Some(resource)) => {
-                self.resources.insert(resource_id, resource);
-            }
-            Ok(None) => {
-                if !self.resources.contains_key(&resource_id) {
-                    return Err(RutabagaError::InvalidResourceId);
-                }
-            }
-            Err(e) => return Err(e),
-        };
-        Ok(())
     }
 
     /// Attaches `vecs` to the resource.
@@ -924,4 +883,3 @@ impl RutabagaBuilder {
         })
     }
 }
-

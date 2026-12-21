@@ -5,7 +5,6 @@
 //! The cross-domain component type, specialized for allocating and sharing resources across domain
 //! boundaries.
 
-mod atomic_memory_sentinel_manager;
 mod common;
 mod component;
 mod context;

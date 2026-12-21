@@ -37,12 +37,9 @@ use crate::cross_domain::common::CrossDomainJob;
 use crate::cross_domain::common::CrossDomainState;
 use crate::cross_domain::common::ImageRequirements;
 use crate::cross_domain::common::RingWrite;
-use crate::cross_domain::common::SentinelManager;
 use crate::cross_domain::common::CROSS_DOMAIN_CONTEXT_CHANNEL_ID;
 use crate::cross_domain::cross_domain_protocol::CrossDomainAssignSocketUuid;
-use crate::cross_domain::cross_domain_protocol::CrossDomainCreateAtomicMemorySentinel;
 use crate::cross_domain::cross_domain_protocol::CrossDomainCreateEvent;
-use crate::cross_domain::cross_domain_protocol::CrossDomainDestroyAtomicMemorySentinel;
 use crate::cross_domain::cross_domain_protocol::CrossDomainGetImageRequirements;
 use crate::cross_domain::cross_domain_protocol::CrossDomainHeader;
 use crate::cross_domain::cross_domain_protocol::CrossDomainImageRequirements;
@@ -51,18 +48,14 @@ use crate::cross_domain::cross_domain_protocol::CrossDomainInitLegacy;
 use crate::cross_domain::cross_domain_protocol::CrossDomainInitV1;
 use crate::cross_domain::cross_domain_protocol::CrossDomainReadWrite;
 use crate::cross_domain::cross_domain_protocol::CrossDomainSendReceive;
-use crate::cross_domain::cross_domain_protocol::CrossDomainSignalAtomicMemorySentinel;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CHANNEL_RING;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CHANNEL_TYPE_INTERNAL_SOCKET;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_ASSIGN_SOCKET_UUID;
-use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_CREATE_ATOMIC_MEMORY_SENTINEL;
-use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_DESTROY_ATOMIC_MEMORY_SENTINEL;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_GET_IMAGE_REQUIREMENTS;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_INIT;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_POLL;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_READ_CREATE_EVENT;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_SEND;
-use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_SIGNAL_ATOMIC_MEMORY_SENTINEL;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_WRITE;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_ID_TYPE_READ_PIPE;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_ID_TYPE_VIRTGPU_BLOB;
@@ -91,7 +84,6 @@ pub struct CrossDomainContext {
     pub state: Option<Arc<CrossDomainState>>,
     pub context_resources: ContextResources,
     pub item_state: CrossDomainItemState,
-    pub sentinel_manager: SentinelManager,
     pub fence_handler: RutabagaFenceHandler,
     pub internal_sockets: Arc<Mutex<Map<u128, Tube>>>,
     pub worker_thread: Option<thread::JoinHandle<RutabagaResult<()>>>,
@@ -192,7 +184,6 @@ impl CrossDomainContext {
         let query_ring_id = cmd_init.query_ring_id;
         let channel_ring_id = cmd_init.channel_ring_id;
         let context_resources = self.context_resources.clone();
-        let sentinel_manager = self.sentinel_manager.clone();
 
         if self.worker_thread.is_some() {
             log::error!("DUPLICATE CMD_INIT");
@@ -231,7 +222,6 @@ impl CrossDomainContext {
                 query_ring_id,
                 channel_ring_id,
                 context_resources,
-                sentinel_manager,
                 Some(connection),
             ));
 
@@ -260,7 +250,6 @@ impl CrossDomainContext {
                 query_ring_id,
                 channel_ring_id,
                 context_resources,
-                sentinel_manager,
                 None,
             )));
         }
@@ -399,42 +388,6 @@ impl CrossDomainContext {
         } else {
             return Err(RutabagaError::InvalidCrossDomainState);
         }
-
-        Ok(())
-    }
-
-    fn atomic_memory_sentinel_signal(
-        &mut self,
-        cmd_atomic_memory_sentinel_signal: &CrossDomainSignalAtomicMemorySentinel,
-    ) -> RutabagaResult<()> {
-        let manager = self.sentinel_manager.lock().unwrap();
-        manager.signal_watcher(cmd_atomic_memory_sentinel_signal.id)
-    }
-
-    fn atomic_memory_sentinel_destroy(
-        &mut self,
-        cmd_atomic_memory_sentinel_destroy: &CrossDomainDestroyAtomicMemorySentinel,
-    ) -> RutabagaResult<()> {
-        let mut manager = self.sentinel_manager.lock().unwrap();
-        manager.destroy_watcher(cmd_atomic_memory_sentinel_destroy.id)
-    }
-
-    fn atomic_memory_sentinel_new(
-        &mut self,
-        cmd_atomic_memory_sentinel_new: &CrossDomainCreateAtomicMemorySentinel,
-    ) -> RutabagaResult<()> {
-        let id = cmd_atomic_memory_sentinel_new.id;
-        let fs_id = cmd_atomic_memory_sentinel_new.fs_id;
-        let handle = cmd_atomic_memory_sentinel_new.handle;
-
-        let mut manager = self.sentinel_manager.lock().unwrap();
-        let evt = manager.create_watcher(id, fs_id, handle)?;
-
-        let state = self
-            .state
-            .as_ref()
-            .ok_or(RutabagaError::InvalidCrossDomainState)?;
-        state.add_job(CrossDomainJob::AddAtomicMemorySentinel(id, evt));
 
         Ok(())
     }
@@ -804,24 +757,6 @@ impl RutabagaContext for CrossDomainContext {
                         ))?;
 
                     self.write(&cmd_write, opaque_data)?;
-                }
-                CROSS_DOMAIN_CMD_CREATE_ATOMIC_MEMORY_SENTINEL => {
-                    let (cmd_atomic_memory_sentinel_new, _) =
-                        CrossDomainCreateAtomicMemorySentinel::read_from_prefix(commands)
-                            .map_err(|_e| RutabagaError::InvalidCommandBuffer)?;
-                    self.atomic_memory_sentinel_new(&cmd_atomic_memory_sentinel_new)?;
-                }
-                CROSS_DOMAIN_CMD_SIGNAL_ATOMIC_MEMORY_SENTINEL => {
-                    let (cmd_atomic_memory_sentinel_signal, _) =
-                        CrossDomainSignalAtomicMemorySentinel::read_from_prefix(commands)
-                            .map_err(|_e| RutabagaError::InvalidCommandBuffer)?;
-                    self.atomic_memory_sentinel_signal(&cmd_atomic_memory_sentinel_signal)?;
-                }
-                CROSS_DOMAIN_CMD_DESTROY_ATOMIC_MEMORY_SENTINEL => {
-                    let (cmd_atomic_memory_sentinel_destroy, _) =
-                        CrossDomainDestroyAtomicMemorySentinel::read_from_prefix(commands)
-                            .map_err(|_e| RutabagaError::InvalidCommandBuffer)?;
-                    self.atomic_memory_sentinel_destroy(&cmd_atomic_memory_sentinel_destroy)?;
                 }
                 CROSS_DOMAIN_CMD_READ_CREATE_EVENT => {
                     let (cmd_new_evt, _) = CrossDomainCreateEvent::read_from_prefix(commands)

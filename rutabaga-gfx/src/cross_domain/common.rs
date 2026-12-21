@@ -23,7 +23,6 @@ use zerocopy::Immutable;
 use zerocopy::IntoBytes;
 
 use crate::context_common::ContextResources;
-use crate::cross_domain::atomic_memory_sentinel_manager::AtomicMemorySentinelManager;
 use crate::cross_domain::cross_domain_protocol::CrossDomainReadWrite;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_PIPE_READ_START;
 use crate::rutabaga_utils::RutabagaError;
@@ -44,8 +43,6 @@ pub const CROSS_DOMAIN_CONTEXT_CHANNEL_ID: u64 = 1;
 pub const CROSS_DOMAIN_RESAMPLE_ID: u64 = 2;
 pub const CROSS_DOMAIN_KILL_ID: u64 = 3;
 
-pub type SentinelManager = Arc<Mutex<AtomicMemorySentinelManager>>;
-
 pub enum CrossDomainItem {
     ImageRequirements(ImageRequirements),
     Blob(MagmaGpuHandle),
@@ -59,7 +56,6 @@ pub enum CrossDomainJob {
     HandleFence(RutabagaFence),
     AddReadPipe(u32),
     Finish,
-    AddAtomicMemorySentinel(u32, EventWaiter),
     AddReadEvent(u32),
 }
 
@@ -74,7 +70,6 @@ pub type CrossDomainItemState = Arc<Mutex<CrossDomainItems>>;
 
 pub struct CrossDomainState {
     pub context_resources: ContextResources,
-    pub sentinel_manager: SentinelManager,
     pub query_ring_id: u32,
     pub channel_ring_id: u32,
     pub connection: Option<Tube>,
@@ -87,14 +82,12 @@ impl CrossDomainState {
         query_ring_id: u32,
         channel_ring_id: u32,
         context_resources: ContextResources,
-        sentinel_manager: SentinelManager,
         connection: Option<Tube>,
     ) -> CrossDomainState {
         CrossDomainState {
             query_ring_id,
             channel_ring_id,
             context_resources,
-            sentinel_manager,
             connection,
             jobs: Mutex::new(Some(VecDeque::new())),
             jobs_cvar: Condvar::new(),

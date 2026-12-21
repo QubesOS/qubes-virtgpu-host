@@ -62,17 +62,6 @@ pub struct RutabagaFence {
     pub ring_idx: u8,
 }
 
-/// Rutabaga import flags
-pub const RUTABAGA_IMPORT_FLAG_RESOURCE_EXISTS: u32 = 1 << 30;
-
-/// Import Data for resource_import
-#[repr(C)]
-#[derive(Copy, Clone, Default)]
-pub struct RutabagaImportData {
-    pub flags: u32,
-    pub size: u64,
-}
-
 /// Mapped memory caching flags (see virtio_gpu spec)
 pub const RUTABAGA_MAP_CACHE_MASK: u32 = 0x0f;
 pub const RUTABAGA_MAP_CACHE_CACHED: u32 = 0x01;
