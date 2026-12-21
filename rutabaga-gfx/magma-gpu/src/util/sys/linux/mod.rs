@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 pub mod descriptor;
-pub mod event;
 pub mod memory_mapping;
 pub mod pipe;
 pub mod tube;

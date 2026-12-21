@@ -3,27 +3,29 @@
 
 use std::mem::size_of;
 use std::os::fd::AsRawFd;
+use std::os::fd::FromRawFd;
+use std::os::fd::IntoRawFd;
 use std::sync::Arc;
 
 use log::error;
 
 use magma_gpu::util::DescriptorType;
 use magma_gpu::util::Error as MagmaGpuError;
-use magma_gpu::util::EventWaiter;
 use magma_gpu::util::Handle as MagmaGpuHandle;
 use magma_gpu::util::MagmaDescriptorExt;
 use magma_gpu::util::WritePipe;
-use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_SIGNAL_EVENT_FD;
 use vmm_sys_util::epoll::ControlOperation;
 use vmm_sys_util::epoll::Epoll;
 use vmm_sys_util::epoll::EpollEvent;
 use vmm_sys_util::epoll::EventSet;
+use vmm_sys_util::eventfd::EventFd;
 
 use crate::cross_domain::common::add_item;
 use crate::cross_domain::common::CrossDomainItem;
 use crate::cross_domain::common::CrossDomainItemState;
 use crate::cross_domain::common::CrossDomainJob;
 use crate::cross_domain::common::CrossDomainState;
+use crate::cross_domain::common::EventWaiter;
 use crate::cross_domain::common::RingWrite;
 use crate::cross_domain::common::CROSS_DOMAIN_CONTEXT_CHANNEL_ID;
 use crate::cross_domain::common::CROSS_DOMAIN_KILL_ID;
@@ -222,10 +224,9 @@ impl CrossDomainWorker {
                     DescriptorType::Event => {
                         *identifier_type = CROSS_DOMAIN_ID_TYPE_EVENT;
                         *identifier_size = 0;
-                        let waiter = EventWaiter::try_from(MagmaGpuHandle {
-                            os_handle: file,
-                            handle_type: MAGMA_GPU_HANDLE_TYPE_SIGNAL_EVENT_FD,
-                        })?;
+                        // SAFETY: `file` is a valid eventfd received via SCM_RIGHTS.
+                        let waiter =
+                            EventWaiter(unsafe { EventFd::from_raw_fd(file.into_raw_fd()) });
                         // Both ends are made once here; CMD_WRITE is hot enough
                         // that it must not duplicate a descriptor per write.
                         let signaler = waiter.signaler()?;

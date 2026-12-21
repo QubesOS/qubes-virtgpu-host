@@ -24,7 +24,6 @@ pub const MAGMA_GPU_HANDLE_TYPE_MEM_DMABUF: u32 = 0x0002;
 pub const MAGMA_GPU_HANDLE_TYPE_MEM_SHM: u32 = 0x0004;
 
 pub const MAGMA_GPU_HANDLE_TYPE_SIGNAL_SYNC_FD: u32 = 0x0020;
-pub const MAGMA_GPU_HANDLE_TYPE_SIGNAL_EVENT_FD: u32 = 0x0050;
 
 /// Handle to OS-specific memory or synchronization objects.
 pub struct Handle {

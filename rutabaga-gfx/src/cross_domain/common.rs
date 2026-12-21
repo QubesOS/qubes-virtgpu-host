@@ -5,18 +5,19 @@ use std::cmp::max;
 use std::collections::BTreeMap as Map;
 use std::collections::VecDeque;
 use std::mem::size_of;
+use std::os::fd::AsRawFd;
+use std::os::fd::RawFd;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 
 use magma_gpu::util::Error as MagmaGpuError;
-use magma_gpu::util::EventSignaler;
-use magma_gpu::util::EventWaiter;
 use magma_gpu::util::Handle as MagmaGpuHandle;
 use magma_gpu::util::OwnedDescriptor;
 use magma_gpu::util::ReadPipe;
 use magma_gpu::util::Tube;
 use magma_gpu::util::WritePipe;
+use vmm_sys_util::eventfd::EventFd;
 
 use zerocopy::FromBytes;
 use zerocopy::Immutable;
@@ -28,6 +29,49 @@ use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_PIPE_READ_START;
 use crate::rutabaga_utils::RutabagaError;
 use crate::rutabaga_utils::RutabagaFence;
 use crate::rutabaga_utils::RutabagaResult;
+
+pub struct EventSignaler(pub EventFd);
+pub struct EventWaiter(pub EventFd);
+
+pub fn create_event_pair() -> RutabagaResult<(EventSignaler, EventWaiter)> {
+    let fd = EventFd::new(0).map_err(MagmaGpuError::from)?;
+    let signaler = EventSignaler(fd.try_clone().map_err(MagmaGpuError::from)?);
+    Ok((signaler, EventWaiter(fd)))
+}
+
+impl EventSignaler {
+    pub fn signal(&self) -> RutabagaResult<()> {
+        Ok(self.0.write(1).map_err(MagmaGpuError::from)?)
+    }
+
+    pub fn add(&self, value: u64) -> RutabagaResult<()> {
+        Ok(self.0.write(value).map_err(MagmaGpuError::from)?)
+    }
+}
+
+impl EventWaiter {
+    pub fn wait(&self) -> RutabagaResult<u64> {
+        Ok(self.0.read().map_err(MagmaGpuError::from)?)
+    }
+
+    pub fn signaler(&self) -> RutabagaResult<EventSignaler> {
+        Ok(EventSignaler(
+            self.0.try_clone().map_err(MagmaGpuError::from)?,
+        ))
+    }
+}
+
+impl AsRawFd for EventSignaler {
+    fn as_raw_fd(&self) -> RawFd {
+        self.0.as_raw_fd()
+    }
+}
+
+impl AsRawFd for EventWaiter {
+    fn as_raw_fd(&self) -> RawFd {
+        self.0.as_raw_fd()
+    }
+}
 
 /// Image requirements for cross-domain blob allocation.
 #[derive(Copy, Clone, Default)]
