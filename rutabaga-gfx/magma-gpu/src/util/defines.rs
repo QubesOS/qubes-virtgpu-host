@@ -58,11 +58,6 @@ impl fmt::Debug for Handle {
     }
 }
 
-pub enum TubeType {
-    Stream,
-    Packet,
-}
-
 pub const TUBE_MAX_IDENTIFIERS: usize = 28;
 
 pub enum DescriptorType {
@@ -70,7 +65,7 @@ pub enum DescriptorType {
     Memory(u32, u32), // (size, handle_type)
     WritePipe,
     Event,
-    Socket(TubeType),
+    Socket,
 }
 
 /// # Safety

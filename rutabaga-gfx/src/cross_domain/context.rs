@@ -22,7 +22,6 @@ use magma_gpu::util::MagmaDescriptorExt;
 use magma_gpu::util::MemoryMapping;
 use magma_gpu::util::OwnedDescriptor;
 use magma_gpu::util::Tube;
-use magma_gpu::util::TubeType;
 use magma_gpu::util::WritePipe;
 use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_MEM_SHM;
 use vmm_sys_util::epoll::ControlOperation;
@@ -165,7 +164,7 @@ impl CrossDomainContext {
             .ok_or(RutabagaError::InvalidCrossDomainChannel)?
             .path;
 
-        let tube = Tube::new(path.clone(), TubeType::Stream)?;
+        let tube = Tube::connect(path)?;
         Ok(tube)
     }
 
@@ -379,7 +378,7 @@ impl CrossDomainContext {
         }
 
         if let (Some(state), Some(ref resample_evt)) = (&self.state, &self.resample_evt) {
-            state.send_msg(opaque_data, descriptors)?;
+            state.send_msg(opaque_data, &descriptors)?;
 
             if let Some(read_pipe_id) = read_pipe_id_opt {
                 state.add_job(CrossDomainJob::AddReadPipe(read_pipe_id));
@@ -426,7 +425,7 @@ impl CrossDomainContext {
             let mut sockets = self.internal_sockets.lock().unwrap();
             sockets.insert(
                 u128::from_le_bytes(cmd_exp_socket.socket_uuid),
-                Tube::try_from(fd)?,
+                Tube::from_owned_fd(fd),
             );
             Ok(())
         } else {

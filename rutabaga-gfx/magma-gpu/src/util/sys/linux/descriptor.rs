@@ -23,7 +23,6 @@ use rustix::io::fcntl_getfd;
 use rustix::io::fcntl_setfd;
 use rustix::io::Errno;
 use rustix::io::FdFlags;
-use rustix::net::sockopt::socket_type;
 
 use crate::util::DescriptorType;
 use crate::util::MAGMA_GPU_HANDLE_TYPE_MEM_DMABUF;
@@ -97,7 +96,7 @@ impl MagmaDescriptorExt for OwnedFd {
         if let Ok(fd_stat) = fstat(self) {
             let fd_type = FileType::from_raw_mode(fd_stat.st_mode);
             if fd_type == FileType::Socket {
-                return Ok(DescriptorType::Socket(socket_type(self)?.try_into()?));
+                return Ok(DescriptorType::Socket);
             }
         }
 

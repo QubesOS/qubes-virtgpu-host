@@ -5,7 +5,9 @@ use std::cmp::max;
 use std::collections::BTreeMap as Map;
 use std::collections::VecDeque;
 use std::mem::size_of;
+use std::os::fd::AsFd;
 use std::os::fd::AsRawFd;
+use std::os::fd::BorrowedFd;
 use std::os::fd::RawFd;
 use std::sync::Arc;
 use std::sync::Condvar;
@@ -141,12 +143,15 @@ impl CrossDomainState {
     pub fn send_msg(
         &self,
         opaque_data: &[u8],
-        descriptors: Vec<OwnedDescriptor>,
+        descriptors: &[OwnedDescriptor],
     ) -> RutabagaResult<usize> {
         match self.connection {
-            Some(ref connection) => connection
-                .send(opaque_data, descriptors)
-                .map_err(|e| e.into()),
+            Some(ref connection) => {
+                let borrowed: Vec<BorrowedFd> = descriptors.iter().map(|d| d.as_fd()).collect();
+                connection
+                    .send(opaque_data, &borrowed)
+                    .map_err(|e| e.into())
+            }
             None => Err(RutabagaError::InvalidCrossDomainChannel),
         }
     }

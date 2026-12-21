@@ -355,7 +355,6 @@ checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 name = "magma-gpu"
 version = "0.1.91"
 dependencies = [
- "log",
  "remain",
  "rustix",
  "thiserror 2.0.20",

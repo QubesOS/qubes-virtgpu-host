@@ -255,7 +255,7 @@ impl CrossDomainWorker {
                             CrossDomainItem::WaylandWritePipe(write_pipe),
                         );
                     }
-                    DescriptorType::Socket(_) => {
+                    DescriptorType::Socket => {
                         *identifier_type = CROSS_DOMAIN_ID_TYPE_SOCKET;
                         *identifier_size = 0;
                         *identifier = add_item(&self.item_state, CrossDomainItem::Socket(file));
