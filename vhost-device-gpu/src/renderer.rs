@@ -31,7 +31,8 @@ use virtio_bindings::virtio_gpu::{
     VIRTIO_GPU_BLOB_MEM_GUEST, VIRTIO_GPU_BLOB_MEM_HOST3D,
 };
 use vm_memory::{
-    mmap::GuestMemoryExportExt, GuestAddress, GuestMemoryBackend as _, GuestMemoryMmap,
+    mmap::GuestMemoryExportExt, volatile_memory::PtrGuardMut, GuestAddress,
+    GuestMemoryBackend as _, GuestMemoryMmap,
 };
 use vmm_sys_util::eventfd::EventFd;
 
@@ -106,7 +107,7 @@ fn create_fence_handler(
 fn sglist_to_rutabaga_iovecs(
     vecs: &[(GuestAddress, usize)],
     mem: &GuestMemoryMmap,
-) -> std::result::Result<Vec<RutabagaIovec>, ()> {
+) -> std::result::Result<(Vec<RutabagaIovec>, Vec<PtrGuardMut>), ()> {
     if vecs
         .iter()
         .any(|&(addr, len)| mem.get_slice(addr, len).is_err())
@@ -115,22 +116,25 @@ fn sglist_to_rutabaga_iovecs(
     }
 
     let mut rutabaga_iovecs: Vec<RutabagaIovec> = Vec::new();
+    let mut guards: Vec<PtrGuardMut> = Vec::new();
     for &(addr, len) in vecs {
         let slice = mem.get_slice(addr, len).unwrap();
+        let guard = slice.ptr_guard_mut();
         rutabaga_iovecs.push(RutabagaIovec {
-            base: slice.ptr_guard_mut().as_ptr().cast::<c_void>(),
+            base: guard.as_ptr().cast::<c_void>(),
             len,
         });
+        guards.push(guard);
     }
-    Ok(rutabaga_iovecs)
+    Ok((rutabaga_iovecs, guards))
 }
 
-#[derive(Copy, Clone)]
 struct VirtioGpuResource {
     #[allow(dead_code)]
     id: u32,
     size: u64,
     shmem_offset: Option<u64>,
+    mem_guards: Vec<PtrGuardMut>, // no-op objects on KVM, but *very* real on Xen
 }
 
 pub struct Renderer {
@@ -205,13 +209,28 @@ impl Renderer {
         mem: &GuestMemoryMmap,
         vecs: Vec<(GuestAddress, usize)>,
     ) -> VirtioGpuResult {
-        let rutabaga_iovecs = sglist_to_rutabaga_iovecs(&vecs[..], mem).map_err(|_| ErrUnspec)?;
+        let resource = self
+            .resources
+            .get_mut(&resource_id)
+            .ok_or(ErrInvalidResourceId)?;
+
+        let (rutabaga_iovecs, guards) =
+            sglist_to_rutabaga_iovecs(&vecs[..], mem).map_err(|_| ErrUnspec)?;
         self.rutabaga.attach_backing(resource_id, rutabaga_iovecs)?;
+
+        resource.mem_guards = guards;
         Ok(OkNoData)
     }
 
     pub fn detach_backing(&mut self, resource_id: u32) -> VirtioGpuResult {
+        let resource = self
+            .resources
+            .get_mut(&resource_id)
+            .ok_or(ErrInvalidResourceId)?;
+
         self.rutabaga.detach_backing(resource_id)?;
+
+        resource.mem_guards.clear();
         Ok(OkNoData)
     }
 
@@ -343,6 +362,7 @@ impl Renderer {
         mem: &GuestMemoryMmap,
     ) -> VirtioGpuResult {
         let mut rutabaga_iovecs = None;
+        let mut guards = None;
         let mut handle = None;
 
         if blob_mem == VIRTIO_GPU_BLOB_MEM_GUEST
@@ -351,8 +371,9 @@ impl Renderer {
             let dmabuf = mem.get_os_handle(&vecs).map_err(|_| ErrUnspec)?;
             handle = Some(dmabuf.into_buf());
         } else if blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D {
-            rutabaga_iovecs =
-                Some(sglist_to_rutabaga_iovecs(&vecs[..], mem).map_err(|_| ErrUnspec)?);
+            let (iovecs, gs) = sglist_to_rutabaga_iovecs(&vecs[..], mem).map_err(|_| ErrUnspec)?;
+            rutabaga_iovecs = Some(iovecs);
+            guards = Some(gs);
         }
 
         self.rutabaga.resource_create_blob(
@@ -377,6 +398,7 @@ impl Renderer {
             id: resource_id,
             size,
             shmem_offset: None,
+            mem_guards: guards.unwrap_or_default(),
         };
 
         // Rely on rutabaga to check for duplicate resource ids.
