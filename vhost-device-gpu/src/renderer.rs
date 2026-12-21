@@ -41,7 +41,7 @@ use crate::{
         GpuResponsePlaneInfo, VirtioGpuResult, VIRTIO_GPU_BLOB_FLAG_CREATE_GUEST_HANDLE,
         VIRTIO_GPU_FLAG_INFO_RING_IDX,
     },
-    GpuConfig,
+    GpuCapset, GpuConfig,
 };
 
 fn create_fence_handler(
