@@ -10,7 +10,7 @@ use std::{
     collections::BTreeMap,
     env,
     ffi::c_void,
-    os::fd::{AsFd as _, FromRawFd as _, IntoRawFd as _},
+    os::fd::{AsFd as _, FromRawFd as _},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -18,11 +18,10 @@ use std::{
 use log::{debug, error, info, warn};
 use rutabaga_gfx::{
     Rutabaga, RutabagaBuilder, RutabagaDescriptor, RutabagaFence, RutabagaFenceHandler,
-    RutabagaFromRawDescriptor as _, RutabagaHandle, RutabagaIntoRawDescriptor as _, RutabagaIovec,
-    RutabagaPath, RUTABAGA_HANDLE_TYPE_MEM_DMABUF, RUTABAGA_HANDLE_TYPE_MEM_SHM,
-    RUTABAGA_MAP_ACCESS_MASK, RUTABAGA_MAP_ACCESS_READ, RUTABAGA_MAP_ACCESS_RW,
-    RUTABAGA_MAP_ACCESS_WRITE, RUTABAGA_MAP_CACHE_MASK, RUTABAGA_PATH_TYPE_GPU,
-    RUTABAGA_PATH_TYPE_WAYLAND,
+    RutabagaHandle, RutabagaIntoRawDescriptor as _, RutabagaIovec, RutabagaPath,
+    RUTABAGA_HANDLE_TYPE_MEM_DMABUF, RUTABAGA_HANDLE_TYPE_MEM_SHM, RUTABAGA_MAP_ACCESS_MASK,
+    RUTABAGA_MAP_ACCESS_READ, RUTABAGA_MAP_ACCESS_RW, RUTABAGA_MAP_ACCESS_WRITE,
+    RUTABAGA_MAP_CACHE_MASK, RUTABAGA_PATH_TYPE_GPU, RUTABAGA_PATH_TYPE_WAYLAND,
 };
 use vhost::vhost_user::{
     message::{VhostUserMMap, VhostUserMMapFlags},
@@ -390,18 +389,22 @@ impl Renderer {
         let mut rutabaga_iovecs = None;
         let mut guards = None;
         let mut handle = None;
+        #[allow(unused_mut)]
         let mut release_event = None;
 
         if blob_mem == VIRTIO_GPU_BLOB_MEM_GUEST
             && blob_flags & VIRTIO_GPU_BLOB_FLAG_USE_SHAREABLE != 0
         {
             let dmabuf = mem.get_os_handle(&vecs).map_err(|_| ErrUnspec)?;
-            #[cfg(feature = "xen")] // XXX: temporarily missing on KVM
-            {
+            #[cfg(feature = "xen")]
+            let dmabuf_fd = {
                 release_event = Some(dmabuf.get_release_eventfd().map_err(|_| ErrUnspec)?);
-            }
+                dmabuf.into_buf()
+            };
+            #[cfg(not(feature = "xen"))]
+            let dmabuf_fd = dmabuf;
             handle = Some(RutabagaHandle {
-                os_handle: RutabagaDescriptor::from(dmabuf.into_buf()),
+                os_handle: RutabagaDescriptor::from(dmabuf_fd),
                 handle_type: RUTABAGA_HANDLE_TYPE_MEM_DMABUF,
             });
         } else if blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D {
