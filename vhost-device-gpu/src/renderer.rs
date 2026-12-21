@@ -195,7 +195,10 @@ impl Renderer {
             .remove(&resource_id)
             .ok_or(ErrInvalidResourceId)?;
 
-        self.rutabaga.unref_resource(resource_id)?;
+        if let Err(e) = self.rutabaga.unref_resource(resource_id) {
+            self.resources.insert(resource_id, resource); // rutabaga still holds it
+            return Err(e.into());
+        }
         Ok(resource.release_event.take())
     }
 
@@ -374,6 +377,10 @@ impl Renderer {
         vecs: Vec<(GuestAddress, usize)>,
         mem: &GuestMemoryMmap,
     ) -> VirtioGpuResult {
+        if self.resources.contains_key(&resource_id) {
+            return Err(ErrInvalidResourceId);
+        }
+
         let mut rutabaga_iovecs = None;
         let mut guards = None;
         let mut handle = None;
@@ -420,7 +427,6 @@ impl Renderer {
             release_event: Cell::new(release_event),
         };
 
-        // Rely on rutabaga to check for duplicate resource ids.
         self.resources.insert(resource_id, resource);
         Ok(self.result_from_query(resource_id))
     }
