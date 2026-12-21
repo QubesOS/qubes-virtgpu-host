@@ -59,7 +59,6 @@ fn create_fence_handler(
         );
 
         let mut fence_state = fence_state.lock().unwrap();
-        let mut i = 0;
 
         let ring = match completed_fence.flags & VIRTIO_GPU_FLAG_INFO_RING_IDX {
             0 => VirtioGpuRing::Global,
@@ -69,26 +68,24 @@ fn create_fence_handler(
             },
         };
 
-        while i < fence_state.descs.len() {
-            debug!("XXX - fence_id: {}", fence_state.descs[i].fence_id);
-            if fence_state.descs[i].ring == ring
-                && fence_state.descs[i].fence_id <= completed_fence.fence_id
-            {
-                let completed_desc = fence_state.descs.remove(i);
-                debug!(
-                    "XXX - found fence: desc_index={}",
-                    completed_desc.desc_index
-                );
+        let descs = std::mem::take(&mut fence_state.descs);
+        let (completed, pending): (Vec<_>, Vec<_>) = descs
+            .into_iter()
+            .partition(|d| d.ring == ring && d.fence_id <= completed_fence.fence_id);
+        fence_state.descs = pending;
 
-                if let Err(e) = queue_ctl.add_used(completed_desc.desc_index, completed_desc.len) {
-                    error!("fence completion add_used failed: {e}");
-                }
-                if let Err(e) = queue_ctl.signal_used_queue() {
-                    error!("fence completion signal failed: {e}");
-                }
-                debug!("Notification sent");
+        let mut notified = false;
+        for d in &completed {
+            debug!("XXX - found fence: desc_index={}", d.desc_index);
+            if let Err(e) = queue_ctl.add_used(d.desc_index, d.len) {
+                error!("fence completion add_used failed: {e}");
             } else {
-                i += 1;
+                notified = true;
+            }
+        }
+        if notified {
+            if let Err(e) = queue_ctl.signal_used_queue() {
+                error!("fence completion signal failed: {e}");
             }
         }
 
