@@ -287,7 +287,15 @@ impl Renderer {
     }
 
     pub fn create_fence(&mut self, rutabaga_fence: RutabagaFence) -> VirtioGpuResult {
-        self.rutabaga.create_fence(rutabaga_fence)?;
+        let res = self.rutabaga.create_fence(rutabaga_fence);
+        log::debug!(
+            "create_fence fence={} ctx={} ring={} -> {:?}",
+            rutabaga_fence.fence_id,
+            rutabaga_fence.ctx_id,
+            rutabaga_fence.ring_idx,
+            res
+        );
+        res?;
         Ok(OkNoData)
     }
 

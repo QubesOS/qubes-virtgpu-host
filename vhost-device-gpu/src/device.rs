@@ -369,14 +369,14 @@ impl VhostUserGpuBackendInner {
                 response = match response_result {
                     Ok(response) => response,
                     Err(response) => {
-                        debug!("GpuCommand {cmd_name} failed: {response:?}");
+                        warn!("GpuCommand {cmd_name} failed: {response:?}");
                         response
                     }
                 };
                 Some(ctrl_hdr)
             }
             Err(e) => {
-                warn!("Failed to decode GpuCommand: {e}");
+                error!("Failed to decode GpuCommand: {e}");
                 None
             }
         };
@@ -407,7 +407,7 @@ impl VhostUserGpuBackendInner {
                     ring_idx,
                 };
                 if let Err(fence_response) = renderer.create_fence(fence) {
-                    warn!(
+                    error!(
                         "Failed to create fence: fence_id: {fence_id} fence_response: \
                          {fence_response}"
                     );
@@ -415,6 +415,9 @@ impl VhostUserGpuBackendInner {
                 }
             }
         }
+
+        debug!("decoded cmd head={head_index} flags={:#x} fence={fence_id} ctx={ctx_id} ring_idx={ring_idx} decode_ok={}",
+             ctrl_hdr.map(|h| u32::from(h.flags)).unwrap_or_default(), ctrl_hdr.is_some());
 
         // Prepare the response now, even if it is going to wait until
         // fence is complete.
