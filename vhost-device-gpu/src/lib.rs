@@ -14,6 +14,7 @@ pub mod device;
 pub mod gpu_types;
 pub mod protocol;
 pub mod renderer;
+pub mod sandbox;
 
 use std::{
     fmt::{Display, Formatter},

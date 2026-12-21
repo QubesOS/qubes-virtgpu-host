@@ -8,9 +8,11 @@
 use std::{path::PathBuf, process::exit};
 
 use clap::{Parser, ValueEnum};
-use log::error;
+use log::{error, info, warn};
 use qubes_virtgpu_host::{
-    device::VhostUserGpuBackend, GpuCapset, GpuConfig, GpuConfigBuilder, GpuConfigError,
+    device::VhostUserGpuBackend,
+    sandbox::{apply_sandbox, collect_sandbox_paths},
+    GpuCapset, GpuConfig, GpuConfigBuilder, GpuConfigError,
 };
 use vhost::vhost_user::Listener;
 use vhost_user_backend::VhostUserDaemon;
@@ -61,10 +63,15 @@ pub struct GpuFlagsArgs {
     /// GPU device path (e.g., /dev/dri/renderD128)
     #[clap(long, value_name = "PATH")]
     pub gpu_device: Option<PathBuf>,
+
+    /// Disable sandboxing
+    #[clap(long)]
+    pub no_sandbox: bool,
 }
 
-pub fn config_from_args(args: GpuArgs) -> Result<(PathBuf, GpuConfig), GpuConfigError> {
+pub fn config_from_args(args: GpuArgs) -> Result<(PathBuf, GpuConfig, bool), GpuConfigError> {
     let gpu_device = args.flags.gpu_device.clone();
+    let no_sandbox = args.flags.no_sandbox;
 
     let capset = args.capset.map(capset_names_into_capset);
     let mut builder = GpuConfigBuilder::default();
@@ -78,7 +85,7 @@ pub fn config_from_args(args: GpuArgs) -> Result<(PathBuf, GpuConfig), GpuConfig
     }
 
     let config = builder.build()?;
-    Ok((args.socket_path, config))
+    Ok((args.socket_path, config, no_sandbox))
 }
 
 pub fn main() {
@@ -86,12 +93,18 @@ pub fn main() {
 
     let args = GpuArgs::parse();
 
-    let (socket_path, config) = match config_from_args(args) {
+    let (socket_path, config, no_sandbox) = match config_from_args(args) {
         Ok(config) => config,
         Err(e) => {
             error!("{e}");
             exit(1);
         }
+    };
+
+    let sandbox_paths = if no_sandbox {
+        None
+    } else {
+        Some(collect_sandbox_paths(&config))
     };
 
     info!("Starting backend");
@@ -117,7 +130,24 @@ pub fn main() {
 
     backend.set_epoll_handler(&daemon.get_epoll_handlers());
 
-    if let Err(e) = daemon.serve(&socket_path) {
+    let mut listener = match Listener::new(&socket_path, true) {
+        Ok(l) => l,
+        Err(e) => {
+            error!("Could not create listener: {e}");
+            exit(1);
+        }
+    };
+
+    if let Some(paths) = sandbox_paths {
+        if let Err(e) = apply_sandbox(&paths) {
+            error!("Could not apply sandbox: {e}");
+            exit(1);
+        }
+    } else {
+        warn!("Running WITHOUT sandboxing!!");
+    }
+
+    if let Err(e) = daemon.start(&mut listener).and_then(|_| daemon.wait()) {
         error!("Serve failed: {e}");
         exit(1);
     }
