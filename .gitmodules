@@ -1,0 +1,4 @@
+[submodule "virglrenderer"]
+	path = virglrenderer
+	url = https://gitlab.freedesktop.org/valpackett/virglrenderer
+	branch = qubes-dev
