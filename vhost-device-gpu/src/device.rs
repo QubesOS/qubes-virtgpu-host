@@ -111,6 +111,8 @@ pub enum Error {
     CreateReader(virtio_queue::Error),
     #[error("Failed to create descriptor chain Writer: {0}")]
     CreateWriter(virtio_queue::Error),
+    #[error("Failed to enable/disable notifications: {0}")]
+    ToggleNotifications(virtio_queue::Error),
     #[error("Failed to decode gpu command: {0}")]
     GpuCommandDecode(GpuCommandDecodeError),
     #[error("Failed to encode gpu response: {0}")]
@@ -520,9 +522,14 @@ impl VhostUserGpuBackendInner {
                     // calling process_queue() until it stops finding new
                     // requests on the queue.
                     loop {
-                        vring.disable_notification().unwrap();
+                        vring
+                            .disable_notification()
+                            .map_err(Error::ToggleNotifications)?;
                         self.process_queue(renderer, vring)?;
-                        if !vring.enable_notification().unwrap() {
+                        if !vring
+                            .enable_notification()
+                            .map_err(Error::ToggleNotifications)?
+                        {
                             break;
                         }
                     }
@@ -696,31 +703,34 @@ impl VhostUserBackend for VhostUserGpuBackend {
         vrings: &[Self::Vring],
         thread_id: usize,
     ) -> IoResult<()> {
+        let lock_epoll_handler = || {
+            (match self.epoll_handler.lock() {
+                Ok(h) => h,
+                Err(poisoned) => poisoned.into_inner(),
+            })
+            .upgrade()
+            .ok_or_else(|| Error::EpollHandler("Failed to upgrade epoll handler".to_string()))
+        };
+
         let poll_event_fd = {
             let mut inner = self.inner.lock().unwrap();
             let res = inner.lazy_init_and_handle_event(device_event, evset, vrings, thread_id)?;
-            let epoll_handler = self.epoll_handler.lock().unwrap().upgrade().unwrap();
-            for fd in inner.extra_eventfd_queue.borrow_mut().drain(..) {
-                // XXX: relying on the fd number to always fit in the u16 space currently offered by the awkward vhost-user-backend api
-                if let Err(err) = epoll_handler.register_listener(fd, EventSet::IN, fd as u64) {
-                    warn!("Could not register delayed free on fd: {fd}: {err}");
-                } else {
-                    debug!("Registered delayed free on fd: {fd}");
+            if !inner.extra_eventfd_queue.borrow().is_empty() {
+                let epoll_handler = lock_epoll_handler()?;
+                for fd in inner.extra_eventfd_queue.borrow_mut().drain(..) {
+                    // XXX: relying on the fd number to always fit in the u16 space currently offered by the awkward vhost-user-backend api
+                    if let Err(err) = epoll_handler.register_listener(fd, EventSet::IN, fd as u64) {
+                        warn!("Could not register delayed free on fd: {fd}: {err}");
+                    } else {
+                        debug!("Registered delayed free on fd: {fd}");
+                    }
                 }
             }
             res
         };
 
         if let Some(poll_event_fd) = poll_event_fd {
-            let Some(epoll_handler) = (match self.epoll_handler.lock() {
-                Ok(h) => h,
-                Err(poisoned) => poisoned.into_inner(),
-            })
-            .upgrade() else {
-                return Err(
-                    Error::EpollHandler("Failed to upgrade epoll handler".to_string()).into(),
-                );
-            };
+            let epoll_handler = lock_epoll_handler()?;
             epoll_handler
                 .register_listener(
                     poll_event_fd.as_raw_fd(),

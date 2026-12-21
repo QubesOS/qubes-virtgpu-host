@@ -80,15 +80,12 @@ fn create_fence_handler(
                     completed_desc.desc_index
                 );
 
-                // XXX: libkrun doesn't fail as hard
-                queue_ctl
-                    .add_used(completed_desc.desc_index, completed_desc.len)
-                    .unwrap();
-
-                queue_ctl
-                    .signal_used_queue()
-                    .map_err(crate::device::Error::NotificationFailed)
-                    .unwrap();
+                if let Err(e) = queue_ctl.add_used(completed_desc.desc_index, completed_desc.len) {
+                    error!("fence completion add_used failed: {e}");
+                }
+                if let Err(e) = queue_ctl.signal_used_queue() {
+                    error!("fence completion signal failed: {e}");
+                }
                 debug!("Notification sent");
             } else {
                 i += 1;
@@ -383,7 +380,7 @@ impl Renderer {
             let dmabuf = mem.get_os_handle(&vecs).map_err(|_| ErrUnspec)?;
             #[cfg(feature = "xen")] // XXX: temporarily missing on KVM
             {
-                release_event = Some(dmabuf.get_release_eventfd().unwrap());
+                release_event = Some(dmabuf.get_release_eventfd().map_err(|_| ErrUnspec)?);
             }
             handle = Some(dmabuf.into_buf());
         } else if blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D {
@@ -424,6 +421,11 @@ impl Renderer {
     }
 
     pub fn resource_map_blob(&mut self, resource_id: u32, offset: u64) -> VirtioGpuResult {
+        let Some(backend) = self.backend.as_ref() else {
+            warn!("MAP_BLOB attempted with no SHMEM provided by frontend");
+            return Err(ErrUnspec);
+        };
+
         let resource = self
             .resources
             .get_mut(&resource_id)
@@ -434,7 +436,10 @@ impl Renderer {
         let prot = match map_info & RUTABAGA_MAP_ACCESS_MASK {
             RUTABAGA_MAP_ACCESS_READ => VhostUserMMapFlags::empty(),
             RUTABAGA_MAP_ACCESS_WRITE | RUTABAGA_MAP_ACCESS_RW => VhostUserMMapFlags::WRITABLE,
-            x => panic!("unexpected access mode {x} for resource {resource_id}"),
+            x => {
+                warn!("unexpected access mode {x} for resource {resource_id}");
+                return Err(ErrUnspec);
+            }
         };
 
         let Ok(export) = self
@@ -457,9 +462,7 @@ impl Renderer {
             }
         }
 
-        self.backend
-            .as_ref()
-            .unwrap()
+        backend
             .shmem_map(
                 &VhostUserMMap {
                     shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as u8,
@@ -484,19 +487,26 @@ impl Renderer {
     }
 
     pub fn resource_unmap_blob(&mut self, resource_id: u32) -> VirtioGpuResult {
+        let Some(backend) = self.backend.as_ref() else {
+            warn!("UNMAP_BLOB attempted with no SHMEM provided by frontend");
+            return Err(ErrUnspec);
+        };
+
         let resource = self
             .resources
             .get_mut(&resource_id)
             .ok_or(ErrInvalidResourceId)?;
 
-        self.backend
-            .as_ref()
-            .unwrap()
+        let Some(shm_offset) = resource.shmem_offset else {
+            return Err(ErrInvalidParameter);
+        };
+
+        backend
             .shmem_unmap(&VhostUserMMap {
                 shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as u8,
                 padding: Default::default(),
                 fd_offset: 0,
-                shm_offset: resource.shmem_offset.unwrap(),
+                shm_offset,
                 len: resource.size,
                 flags: VhostUserMMapFlags::empty().bits(), // XXX: store used ones?
             })
