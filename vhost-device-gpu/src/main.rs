@@ -12,6 +12,7 @@ use log::error;
 use qubes_virtgpu_host::{
     device::VhostUserGpuBackend, GpuCapset, GpuConfig, GpuConfigBuilder, GpuConfigError,
 };
+use vhost::vhost_user::Listener;
 use vhost_user_backend::VhostUserDaemon;
 use vm_memory::{GuestMemoryAtomic, GuestMemoryMmap};
 

@@ -139,40 +139,47 @@ pub struct Renderer {
     fence_state: Arc<Mutex<FenceState>>,
 }
 
+/// Discover rutabaga paths (Wayland socket, GPU device) based on environment and config.
+pub fn rutabaga_paths(gpu_config: &GpuConfig) -> Vec<RutabagaPath> {
+    let mut rutabaga_paths = Vec::new();
+
+    if let Ok(path) = env::var("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .and_then(|x| env::var("WAYLAND_DISPLAY").map(|d| x.join(d)))
+    {
+        if path.exists() {
+            info!("Using Wayland path: {path:?}");
+            rutabaga_paths.push(RutabagaPath {
+                path,
+                path_type: RUTABAGA_PATH_TYPE_WAYLAND,
+            });
+        } else {
+            warn!("Wayland socket '{path:?} does not exist or is not accessible");
+        }
+    } else {
+        warn!("XDG_RUNTIME_DIR/WAYLAND_DISPLAY not found, Wayland will not work");
+    }
+
+    if let Some(path) = gpu_config.gpu_device() {
+        if path.exists() {
+            info!("Using explicit GPU path: {path:?}");
+            rutabaga_paths.push(RutabagaPath {
+                path: path.to_owned(),
+                path_type: RUTABAGA_PATH_TYPE_GPU,
+            });
+        } else {
+            warn!("Explicit GPU path '{path:?}' is not accessible, falling back to automatic GPU path");
+        }
+    } else {
+        info!("Using automatic GPU path");
+    }
+
+    rutabaga_paths
+}
+
 impl Renderer {
     pub fn new(queue_ctl: &VringRwLock, gpu_config: &GpuConfig, backend: Option<Backend>) -> Self {
-        let mut rutabaga_paths = Vec::new();
-
-        if let Ok(path) = env::var("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .and_then(|x| env::var("WAYLAND_DISPLAY").map(|d| x.join(d)))
-        {
-            if path.exists() {
-                info!("Using Wayland path: {path:?}");
-                rutabaga_paths.push(RutabagaPath {
-                    path,
-                    path_type: RUTABAGA_PATH_TYPE_WAYLAND,
-                });
-            } else {
-                warn!("Wayland socket '{path:?} does not exist or is not accessible");
-            }
-        } else {
-            warn!("XDG_RUNTIME_DIR/WAYLAND_DISPLAY not found, Wayland will not work");
-        }
-
-        if let Some(path) = gpu_config.gpu_device() {
-            if path.exists() {
-                info!("Using explicit GPU path: {path:?}");
-                rutabaga_paths.push(RutabagaPath {
-                    path: path.to_owned(),
-                    path_type: RUTABAGA_PATH_TYPE_GPU,
-                });
-            } else {
-                warn!("Explicit GPU path '{path:?}' is not accessible, falling back to automatic GPU path");
-            }
-        } else {
-            info!("Using automatic GPU path");
-        }
+        let rutabaga_paths = rutabaga_paths(gpu_config);
 
         let fence_state = Arc::new(Mutex::new(FenceState::default()));
         let fence = create_fence_handler(queue_ctl.clone(), fence_state.clone());
