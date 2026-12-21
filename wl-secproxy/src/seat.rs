@@ -1,0 +1,138 @@
+use std::rc::Rc;
+
+use wl_proxy::{
+    fixed::Fixed,
+    object::{Object, ObjectCoreApi, ObjectUtils},
+    protocols::{
+        cursor_shape_v1::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
+        wayland::{
+            wl_pointer::{WlPointer, WlPointerButtonState, WlPointerHandler},
+            wl_seat::{WlSeat, WlSeatCapability, WlSeatHandler},
+            wl_surface::WlSurface,
+        },
+    },
+};
+
+use crate::{deco::DecoSurface, globals::Globals};
+
+#[derive(Clone)]
+pub struct ProxyWlSeat {
+    pub globals: Rc<Globals>,
+    pub wl_seat: Rc<WlSeat>,
+    pub wl_pointer: Option<Rc<WlPointer>>,
+}
+
+impl ProxyWlSeat {
+    fn handle_capabilities(&mut self, capabilities: WlSeatCapability) {
+        if capabilities.contains(WlSeatCapability::POINTER) {
+            if self.wl_pointer.is_none() {
+                let wl_pointer = self.wl_seat.new_send_get_pointer();
+                wl_pointer.set_forward_to_client(false);
+                let wp_cursor_shape_device_v1 = self
+                    .globals
+                    .wp_cursor_shape_manager_v1
+                    .as_ref()
+                    .map(|m| m.new_send_get_pointer(&wl_pointer));
+                wl_pointer.set_handler(ProxyWlPointer {
+                    serial: None,
+                    seat: self.wl_seat.clone(),
+                    wp_cursor_shape_device_v1,
+                    surface: Default::default(),
+                    last_xy: None,
+                });
+                self.wl_pointer = Some(wl_pointer);
+            }
+        } else {
+            if let Some(wl_pointer) = self.wl_pointer.take() {
+                let h = &mut *wl_pointer.get_handler_mut::<ProxyWlPointer>();
+                if let Some(dev) = &h.wp_cursor_shape_device_v1 {
+                    dev.send_destroy();
+                }
+                wl_pointer.unset_handler();
+                wl_pointer.send_release();
+            }
+        }
+    }
+}
+
+impl WlSeatHandler for ProxyWlSeat {
+    fn handle_capabilities(&mut self, _slf: &Rc<WlSeat>, capabilities: WlSeatCapability) {
+        self.handle_capabilities(capabilities);
+    }
+}
+
+struct ProxyWlPointer {
+    serial: Option<u32>,
+    seat: Rc<WlSeat>,
+    wp_cursor_shape_device_v1: Option<Rc<WpCursorShapeDeviceV1>>,
+    surface: Option<Rc<WlSurface>>,
+    last_xy: Option<(Fixed, Fixed)>,
+}
+
+impl WlPointerHandler for ProxyWlPointer {
+    fn handle_enter(
+        &mut self,
+        _slf: &Rc<WlPointer>,
+        serial: u32,
+        surface: &Rc<WlSurface>,
+        surface_x: Fixed,
+        surface_y: Fixed,
+    ) {
+        self.surface = Some(surface.clone());
+        self.serial = Some(serial);
+        self.last_xy = Some((surface_x, surface_y));
+        if let Ok(deco) = surface.try_get_handler_mut::<DecoSurface>() {
+            deco.pointer_motion(
+                serial,
+                surface_x,
+                surface_y,
+                self.wp_cursor_shape_device_v1.as_ref(),
+            );
+        }
+    }
+
+    fn handle_leave(&mut self, _slf: &Rc<WlPointer>, _serial: u32, _surface: &Rc<WlSurface>) {
+        self.surface = None;
+    }
+
+    fn handle_motion(
+        &mut self,
+        _slf: &Rc<WlPointer>,
+        _time: u32,
+        surface_x: Fixed,
+        surface_y: Fixed,
+    ) {
+        let Some(ref surface) = self.surface else {
+            return;
+        };
+        self.last_xy = Some((surface_x, surface_y));
+        if let Ok(deco) = surface.try_get_handler_mut::<DecoSurface>() {
+            deco.pointer_motion(
+                self.serial.unwrap(),
+                surface_x,
+                surface_y,
+                self.wp_cursor_shape_device_v1.as_ref(),
+            );
+        }
+    }
+
+    fn handle_button(
+        &mut self,
+        _slf: &Rc<WlPointer>,
+        serial: u32,
+        _time: u32,
+        button: u32,
+        state: WlPointerButtonState,
+    ) {
+        let Some(ref surface) = self.surface else {
+            return;
+        };
+        let Some((surface_x, surface_y)) = self.last_xy else {
+            return;
+        };
+        log::debug!("pointer button at {surface_x},{surface_y} on {surface:?}");
+        if let Ok(deco) = surface.try_get_handler_mut::<DecoSurface>() {
+            deco.pointer_button(&self.seat, serial, surface_x, surface_y, button, state);
+        }
+    }
+}

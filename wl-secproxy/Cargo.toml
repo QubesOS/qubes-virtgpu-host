@@ -1,0 +1,29 @@
+[package]
+name = "wl-secproxy"
+version = "0.1.0"
+edition = "2024"
+authors = ["Val Packett <val@invisiblethingslab.com>"]
+keywords = ["Desktop", "Wayland"]
+description = "Wayland proxy for untrusted guest windows"
+license = "GPLv3"
+readme = "README.md"
+resolver = "2"
+
+[dependencies]
+env_logger = "0.11.9"
+log = "0.4.29"
+memmap2 = "0.9.10"
+rustix = { version = "1.1", features = ["fs"] }
+wl-proxy = { version = "0.1.5", default-features = false, features = [
+    "logging",
+    "protocol-cursor_shape_v1",
+    "protocol-fractional_scale_v1",
+    "protocol-linux_dmabuf_v1",
+    "protocol-security_context_v1",
+    "protocol-viewporter",
+    "protocol-xdg_decoration_unstable_v1",
+    "protocol-xdg_shell",
+] }
+
+[lints]
+workspace = true

@@ -1,0 +1,312 @@
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use wl_proxy::{
+    fixed::Fixed,
+    object::ObjectCoreApi,
+    protocols::{
+        cursor_shape_v1::wp_cursor_shape_device_v1::{
+            WpCursorShapeDeviceV1, WpCursorShapeDeviceV1Shape,
+        },
+        wayland::{
+            wl_pointer::WlPointerButtonState,
+            wl_seat::WlSeat,
+            wl_subsurface::WlSubsurface,
+            wl_surface::{WlSurface, WlSurfaceHandler},
+        },
+        xdg_shell::xdg_toplevel::{XdgToplevel, XdgToplevelResizeEdge},
+    },
+};
+
+use crate::{
+    ProxyError,
+    buffer::SimpleBufferPool,
+    globals::Globals,
+    util::{Bounds, Edges},
+};
+
+#[derive(Default, Debug, Clone, PartialEq)]
+struct DecoParams {
+    has_geometry: bool,
+    prefers_ssd: bool,
+    is_active: bool,
+    is_fullscreen: bool,
+    bounds: Bounds,
+    restricted_edges: Edges<bool>,
+}
+
+pub struct Deco {
+    last_params: RefCell<DecoParams>,
+    next_params: RefCell<DecoParams>,
+    border_size: i32,
+
+    wl_surface: Rc<WlSurface>,
+    subsurface: Rc<WlSubsurface>,
+    toplevel: Rc<XdgToplevel>,
+    pool: RefCell<SimpleBufferPool>,
+    globals: Rc<Globals>,
+}
+
+impl Deco {
+    fn resize_anchor(&self, x: i32, y: i32) -> XdgToplevelResizeEdge {
+        let params = self.last_params.borrow();
+        let n = y < self.border_size;
+        let e = x >= params.bounds.width + self.border_size;
+        let w = x < self.border_size;
+        let s = y >= params.bounds.height + self.border_size;
+        if n && e && !params.restricted_edges.top && !params.restricted_edges.right {
+            XdgToplevelResizeEdge::TOP_RIGHT
+        } else if n && w && !params.restricted_edges.top && !params.restricted_edges.left {
+            XdgToplevelResizeEdge::TOP_LEFT
+        } else if s && e && !params.restricted_edges.bottom && !params.restricted_edges.right {
+            XdgToplevelResizeEdge::BOTTOM_RIGHT
+        } else if s && w && !params.restricted_edges.bottom && !params.restricted_edges.left {
+            XdgToplevelResizeEdge::BOTTOM_LEFT
+        } else if n && !params.restricted_edges.top {
+            XdgToplevelResizeEdge::TOP
+        } else if e && !params.restricted_edges.right {
+            XdgToplevelResizeEdge::RIGHT
+        } else if w && !params.restricted_edges.left {
+            XdgToplevelResizeEdge::LEFT
+        } else if s && !params.restricted_edges.bottom {
+            XdgToplevelResizeEdge::BOTTOM
+        } else {
+            XdgToplevelResizeEdge::NONE
+        }
+    }
+}
+
+fn resize_cursor(anchor: XdgToplevelResizeEdge) -> WpCursorShapeDeviceV1Shape {
+    match anchor {
+        XdgToplevelResizeEdge::TOP_LEFT => WpCursorShapeDeviceV1Shape::NW_RESIZE,
+        XdgToplevelResizeEdge::TOP_RIGHT => WpCursorShapeDeviceV1Shape::NE_RESIZE,
+        XdgToplevelResizeEdge::BOTTOM_LEFT => WpCursorShapeDeviceV1Shape::SW_RESIZE,
+        XdgToplevelResizeEdge::BOTTOM_RIGHT => WpCursorShapeDeviceV1Shape::SE_RESIZE,
+        XdgToplevelResizeEdge::TOP => WpCursorShapeDeviceV1Shape::N_RESIZE,
+        XdgToplevelResizeEdge::LEFT => WpCursorShapeDeviceV1Shape::W_RESIZE,
+        XdgToplevelResizeEdge::RIGHT => WpCursorShapeDeviceV1Shape::E_RESIZE,
+        XdgToplevelResizeEdge::BOTTOM => WpCursorShapeDeviceV1Shape::S_RESIZE,
+        _ => WpCursorShapeDeviceV1Shape::DEFAULT,
+    }
+}
+
+pub struct DecoSurface(Rc<Deco>);
+
+impl WlSurfaceHandler for DecoSurface {}
+
+impl DecoSurface {
+    pub fn pointer_motion(
+        &self,
+        serial: u32,
+        surface_x: Fixed,
+        surface_y: Fixed,
+        cursor_shape: Option<&Rc<WpCursorShapeDeviceV1>>,
+    ) {
+        let x = surface_x.to_i32_round_towards_nearest();
+        let y = surface_y.to_i32_round_towards_nearest();
+        if let Some(cursor_shape) = cursor_shape {
+            cursor_shape.send_set_shape(serial, resize_cursor(self.0.resize_anchor(x, y)));
+        }
+    }
+
+    pub fn pointer_button(
+        &self,
+        seat: &Rc<WlSeat>,
+        serial: u32,
+        surface_x: Fixed,
+        surface_y: Fixed,
+        button: u32,
+        state: WlPointerButtonState,
+    ) {
+        let x = surface_x.to_i32_round_towards_nearest();
+        let y = surface_y.to_i32_round_towards_nearest();
+        let anchor = self.0.resize_anchor(x, y);
+        const BTN_LEFT: u32 = 0x110;
+        if button != BTN_LEFT {
+            return;
+        }
+        if state == WlPointerButtonState::PRESSED {
+            if anchor == XdgToplevelResizeEdge::NONE {
+                self.0.toplevel.send_move(seat, serial);
+            } else {
+                self.0.toplevel.send_resize(seat, serial, anchor);
+            }
+        }
+    }
+}
+
+impl Deco {
+    fn last_top_size(&self) -> i32 {
+        let params = self.last_params.borrow();
+        if params.prefers_ssd && !params.is_fullscreen {
+            self.border_size + 24
+        } else {
+            self.border_size
+        }
+    }
+
+    pub fn new(
+        host_surface: &Rc<WlSurface>,
+        toplevel: &Rc<XdgToplevel>,
+        globals: &Rc<Globals>,
+    ) -> Result<Rc<Deco>, ProxyError> {
+        let wl_surface = globals.wl_compositor.new_send_create_surface();
+        log::debug!("creating deco for surface {host_surface:?} -> {wl_surface:?}");
+        wl_surface.set_forward_to_client(false);
+        let subsurface = globals
+            .wl_subcompositor
+            .new_send_get_subsurface(&wl_surface, host_surface);
+        subsurface.set_forward_to_client(false);
+        subsurface.send_place_below(host_surface);
+        let pool = SimpleBufferPool::new(globals, 1, 1)?;
+        let deco = Rc::new(Deco {
+            last_params: RefCell::new(Default::default()),
+            next_params: RefCell::new(Default::default()),
+            border_size: i32::from(globals.config.thickness),
+            wl_surface: wl_surface.clone(),
+            subsurface,
+            toplevel: toplevel.clone(),
+            pool: RefCell::new(pool),
+            globals: globals.clone(),
+        });
+        wl_surface.set_handler(DecoSurface(deco.clone()));
+        Ok(deco)
+    }
+
+    pub fn handle_intrinsic_size(&self, width: i32, height: i32) {
+        let mut params = self.next_params.borrow_mut();
+        if params.has_geometry {
+            return;
+        }
+        log::debug!(
+            "decoration {:?} handling buffer size {width}x{height}",
+            self.wl_surface
+        );
+        params.bounds = Bounds {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+    }
+
+    pub fn handle_window_geometry(
+        &self,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> (i32, i32, i32, i32) {
+        log::debug!(
+            "decoration {:?} handling geometry {width}x{height} @ {x},{y}",
+            self.wl_surface
+        );
+        let mut params = self.next_params.borrow_mut();
+        params.has_geometry = true;
+        params.bounds = Bounds {
+            x,
+            y,
+            width,
+            height,
+        };
+        let width = width + self.border_size * 2;
+        let height = height + self.last_top_size() + self.border_size;
+        // XXX: it's not good that we use the last state here!! Gotta buffer the geometry until commit and send on pre-commit?
+        (
+            x - self.border_size,
+            y - self.last_top_size(),
+            width,
+            height,
+        )
+    }
+
+    pub fn set_restricted_edges(&self, edges: Edges<bool>) {
+        let mut params = self.next_params.borrow_mut();
+        params.restricted_edges = edges;
+    }
+
+    pub fn set_active(&self, is_active: bool) {
+        let mut params = self.next_params.borrow_mut();
+        params.is_active = is_active;
+    }
+
+    pub fn set_fullscreen(&self, is_fullscreen: bool) {
+        let mut params = self.next_params.borrow_mut();
+        params.is_fullscreen = is_fullscreen;
+    }
+
+    pub fn set_prefers_ssd(&self, prefers_ssd: bool) {
+        let mut params = self.next_params.borrow_mut();
+        params.prefers_ssd = prefers_ssd;
+    }
+
+    pub fn handle_commit(&self) -> Result<(), ProxyError> {
+        self.draw()
+    }
+
+    pub fn transform_configure(&self, width: i32, height: i32) -> (i32, i32) {
+        (
+            width - self.border_size * 2,
+            height - self.last_top_size() - self.border_size,
+        )
+    }
+
+    pub fn transform_size(&self, width: i32, height: i32) -> (i32, i32) {
+        (
+            width + self.border_size * 2,
+            height + self.last_top_size() + self.border_size,
+        )
+    }
+
+    pub fn transform_anchor(&self, x: i32, y: i32) -> (i32, i32) {
+        (x + self.border_size, y + self.last_top_size())
+    }
+
+    fn draw(&self) -> Result<(), ProxyError> {
+        let params = self.next_params.borrow();
+        if *params == *self.last_params.borrow() {
+            log::debug!("decoration {:?} unchanged", self.wl_surface);
+            return Ok(());
+        }
+        log::debug!(
+            "decoration {:?} changed to {params:?}, drawing",
+            self.wl_surface
+        );
+        self.last_params.replace(params.clone());
+        let bounds = &params.bounds;
+        let (width, height) = self.transform_size(bounds.width, bounds.height);
+
+        let mut pool = self.pool.borrow_mut();
+        let (buf, map) = pool.buffer(width, height)?;
+        // SAFETY: The mapping is a multiple of 4 bytes (width * height * 4)
+        // and properly aligned for u32 access.
+        let (pre, pix, post) = unsafe { map.align_to_mut::<u32>() };
+        assert!(pre.is_empty() && post.is_empty());
+        let bg_argb = self
+            .globals
+            .config
+            .background
+            .to_argb8888(params.is_active);
+        for y in 0..height {
+            for x in 0..width {
+                pix[(y * width + x) as usize] = bg_argb;
+            }
+        }
+
+        self.wl_surface.send_attach(Some(&buf), 0, 0);
+        self.wl_surface.send_damage_buffer(0, 0, width, height);
+        let input_region = self.globals.wl_compositor.new_send_create_region();
+        input_region.set_forward_to_client(false);
+        input_region.send_add(0, 0, width, self.last_top_size());
+        input_region.send_add(0, 0, self.border_size, height);
+        input_region.send_add(width - self.border_size, 0, self.border_size, height);
+        input_region.send_add(0, height - self.border_size, width, self.border_size);
+        self.wl_surface.send_set_input_region(Some(&input_region));
+        self.subsurface
+            .send_set_position(bounds.x - self.border_size, bounds.y - self.last_top_size());
+        self.wl_surface.send_commit();
+        Ok(())
+    }
+}
