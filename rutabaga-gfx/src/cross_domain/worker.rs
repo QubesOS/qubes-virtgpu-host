@@ -2,20 +2,22 @@
 // SPDX-License-Identifier: MIT
 
 use std::mem::size_of;
+use std::os::fd::AsRawFd;
 use std::sync::Arc;
 
 use log::error;
-use std::os::fd::AsFd;
 
 use magma_gpu::util::DescriptorType;
 use magma_gpu::util::Error as MagmaGpuError;
 use magma_gpu::util::EventWaiter;
 use magma_gpu::util::Handle as MagmaGpuHandle;
 use magma_gpu::util::MagmaDescriptorExt;
-use magma_gpu::util::WaitContext;
-use magma_gpu::util::WaitTimeout;
 use magma_gpu::util::WritePipe;
 use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_SIGNAL_EVENT_FD;
+use vmm_sys_util::epoll::ControlOperation;
+use vmm_sys_util::epoll::Epoll;
+use vmm_sys_util::epoll::EpollEvent;
+use vmm_sys_util::epoll::EventSet;
 
 use crate::cross_domain::common::add_item;
 use crate::cross_domain::common::CrossDomainItem;
@@ -42,9 +44,10 @@ use crate::rutabaga_utils::RutabagaResult;
 const CROSS_DOMAIN_DEFAULT_BUFFER_SIZE: usize = 4096;
 const CROSS_DOMAIN_MAX_SEND_RECV_SIZE: usize =
     CROSS_DOMAIN_DEFAULT_BUFFER_SIZE - size_of::<CrossDomainSendReceive>();
+const EPOLL_EVENTS_MAX: usize = 16;
 
 pub struct CrossDomainWorker {
-    wait_ctx: WaitContext,
+    epoll: Epoll,
     state: Arc<CrossDomainState>,
     item_state: CrossDomainItemState,
     fence_handler: RutabagaFenceHandler,
@@ -52,13 +55,13 @@ pub struct CrossDomainWorker {
 
 impl CrossDomainWorker {
     pub fn new(
-        wait_ctx: WaitContext,
+        epoll: Epoll,
         state: Arc<CrossDomainState>,
         item_state: CrossDomainItemState,
         fence_handler: RutabagaFenceHandler,
     ) -> CrossDomainWorker {
         CrossDomainWorker {
-            wait_ctx,
+            epoll,
             state,
             item_state,
             fence_handler,
@@ -73,7 +76,14 @@ impl CrossDomainWorker {
         thread_resample_evt: &EventWaiter,
         receive_buf: &mut [u8],
     ) -> RutabagaResult<()> {
-        let events = self.wait_ctx.wait(WaitTimeout::NoTimeout)?;
+        let mut events_buffer = [EpollEvent::default(); EPOLL_EVENTS_MAX];
+        let num_events = loop {
+            match self.epoll.wait(-1, &mut events_buffer) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                result => break result.map_err(MagmaGpuError::from)?,
+            }
+        };
+        let events = &events_buffer[..num_events];
 
         // The worker thread must:
         //
@@ -91,7 +101,12 @@ impl CrossDomainWorker {
         // The CrossDomainJob queue guarantees a new fence has been generated before polling is
         // resumed.
         if let Some(event) = events.first() {
-            match event.connection_id {
+            let connection_id = event.data();
+            let event_set = event.event_set();
+            let readable = event_set.contains(EventSet::IN);
+            let hung_up = event_set.contains(EventSet::HANG_UP);
+
+            match connection_id {
                 CROSS_DOMAIN_CONTEXT_CHANNEL_ID => {
                     self.process_receive(fence, receive_buf)?;
                 }
@@ -115,8 +130,7 @@ impl CrossDomainWorker {
                 _ => {
                     let mut items = self.item_state.lock().unwrap();
                     let mut cmd_read: CrossDomainReadWrite = Default::default();
-                    let item_id: u32 = event
-                        .connection_id
+                    let item_id: u32 = connection_id
                         .try_into()
                         .map_err(MagmaGpuError::TryFromIntError)?;
                     let bytes_read;
@@ -131,21 +145,25 @@ impl CrossDomainWorker {
 
                     match item {
                         CrossDomainItem::WaylandReadPipe(ref mut readpipe) => {
-                            let ring_write =
-                                RingWrite::WriteFromPipe(cmd_read, readpipe, event.readable);
+                            let ring_write = RingWrite::WriteFromPipe(cmd_read, readpipe, readable);
                             bytes_read = self.state.write_to_ring::<CrossDomainReadWrite>(
                                 ring_write,
                                 self.state.channel_ring_id,
                             )?;
 
                             // Zero bytes read indicates end-of-file on POSIX.
-                            if event.hung_up && bytes_read == 0 {
-                                self.wait_ctx.delete(readpipe.as_fd())?;
+                            if hung_up && bytes_read == 0 {
+                                self.epoll
+                                    .ctl(
+                                        ControlOperation::Delete,
+                                        readpipe.as_raw_fd(),
+                                        EpollEvent::default(),
+                                    )
+                                    .map_err(MagmaGpuError::from)?;
                             }
                         }
                         CrossDomainItem::Event(ref evt, _) => {
-                            let ring_write =
-                                RingWrite::WriteFromEvent(cmd_read, evt, event.readable);
+                            let ring_write = RingWrite::WriteFromEvent(cmd_read, evt, readable);
                             bytes_read = self.state.write_to_ring::<CrossDomainReadWrite>(
                                 ring_write,
                                 self.state.channel_ring_id,
@@ -154,7 +172,7 @@ impl CrossDomainWorker {
                         _ => return Err(RutabagaError::InvalidCrossDomainItemType),
                     }
 
-                    if event.hung_up && bytes_read == 0 {
+                    if hung_up && bytes_read == 0 {
                         items.table.remove(&item_id);
                     }
 
@@ -259,14 +277,20 @@ impl CrossDomainWorker {
         thread_kill_evt: EventWaiter,
         thread_resample_evt: EventWaiter,
     ) -> RutabagaResult<()> {
-        self.wait_ctx.add(
-            CROSS_DOMAIN_RESAMPLE_ID,
-            thread_resample_evt.as_fd(),
-        )?;
-        self.wait_ctx.add(
-            CROSS_DOMAIN_KILL_ID,
-            thread_kill_evt.as_fd(),
-        )?;
+        self.epoll
+            .ctl(
+                ControlOperation::Add,
+                thread_resample_evt.as_raw_fd(),
+                EpollEvent::new(EventSet::IN, CROSS_DOMAIN_RESAMPLE_ID),
+            )
+            .map_err(MagmaGpuError::from)?;
+        self.epoll
+            .ctl(
+                ControlOperation::Add,
+                thread_kill_evt.as_raw_fd(),
+                EpollEvent::new(EventSet::IN, CROSS_DOMAIN_KILL_ID),
+            )
+            .map_err(MagmaGpuError::from)?;
         let mut receive_buf: Vec<u8> = vec![0; CROSS_DOMAIN_MAX_SEND_RECV_SIZE];
 
         while let Some(job) = self.state.wait_for_job() {
@@ -290,8 +314,13 @@ impl CrossDomainWorker {
 
                     match item {
                         CrossDomainItem::WaylandReadPipe(read_pipe) => self
-                            .wait_ctx
-                            .add(read_pipe_id as u64, read_pipe.as_fd())?,
+                            .epoll
+                            .ctl(
+                                ControlOperation::Add,
+                                read_pipe.as_raw_fd(),
+                                EpollEvent::new(EventSet::IN, read_pipe_id as u64),
+                            )
+                            .map_err(MagmaGpuError::from)?,
                         _ => {
                             error!("Worker halting due to AddReadPipe type mismatch");
                             return Err(RutabagaError::InvalidCrossDomainItemType);
@@ -307,8 +336,13 @@ impl CrossDomainWorker {
 
                     match item {
                         CrossDomainItem::Event(waiter, _) => self
-                            .wait_ctx
-                            .add(efd_id as u64, waiter.as_fd())?,
+                            .epoll
+                            .ctl(
+                                ControlOperation::Add,
+                                waiter.as_raw_fd(),
+                                EpollEvent::new(EventSet::IN, efd_id as u64),
+                            )
+                            .map_err(MagmaGpuError::from)?,
                         _ => {
                             error!("Worker halting due to AddReadEvent type mismatch");
                             return Err(RutabagaError::InvalidCrossDomainItemType);

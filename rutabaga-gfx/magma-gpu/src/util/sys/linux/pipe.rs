@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 use std::os::fd::AsFd;
+use std::os::fd::AsRawFd;
 use std::os::fd::BorrowedFd;
+use std::os::fd::RawFd;
 
 use rustix::io::read;
 use rustix::io::write;
@@ -45,6 +47,12 @@ impl AsFd for ReadPipe {
     }
 }
 
+impl AsRawFd for ReadPipe {
+    fn as_raw_fd(&self) -> RawFd {
+        self.descriptor.as_raw_fd()
+    }
+}
+
 impl WritePipe {
     pub fn new(descriptor: OwnedDescriptor) -> WritePipe {
         WritePipe { descriptor }
@@ -63,5 +71,11 @@ impl WritePipe {
 impl AsFd for WritePipe {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.descriptor.as_fd()
+    }
+}
+
+impl AsRawFd for WritePipe {
+    fn as_raw_fd(&self) -> RawFd {
+        self.descriptor.as_raw_fd()
     }
 }

@@ -605,6 +605,7 @@ dependencies = [
  "remain",
  "rustix",
  "thiserror 1.0.69",
+ "vmm-sys-util",
  "zerocopy",
 ]
 

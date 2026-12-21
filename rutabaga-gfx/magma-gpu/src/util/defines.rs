@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 use std::fmt;
-use std::time::Duration;
 
 use crate::util::error::Error;
 use crate::util::error::Result;
@@ -66,19 +65,6 @@ pub enum TubeType {
 }
 
 pub const TUBE_MAX_IDENTIFIERS: usize = 28;
-
-pub enum WaitTimeout {
-    Finite(Duration),
-    NoTimeout,
-}
-
-pub struct WaitEvent {
-    pub connection_id: u64,
-    pub hung_up: bool,
-    pub readable: bool,
-}
-
-pub const WAIT_CONTEXT_MAX: usize = 16;
 
 pub enum DescriptorType {
     Unknown,

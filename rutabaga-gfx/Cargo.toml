@@ -12,6 +12,7 @@ zerocopy = { version = "0.8.13", features = ["derive"] }
 magma-gpu = { path = "magma-gpu" }
 libc = "0.2.192"
 rustix = { version = "1.0.7", features = ["fs"] }
+vmm-sys-util = { git = "https://github.com/QubesOS/rust-vmm", branch = "os-handle" }
 
 [build-dependencies]
 cc = "1"

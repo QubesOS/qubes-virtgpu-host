@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 use std::os::fd::AsFd;
+use std::os::fd::AsRawFd;
 use std::os::fd::BorrowedFd;
 use std::os::fd::OwnedFd;
+use std::os::fd::RawFd;
 
 use rustix::event::eventfd;
 use rustix::event::EventfdFlags;
@@ -33,9 +35,7 @@ pub struct EventWaiter {
 /// where the pair is created rather than by a later clone.
 pub fn create_event_pair() -> MagmaGpuResult<(EventSignaler, EventWaiter)> {
     let owned: OwnedFd = eventfd(0, EventfdFlags::empty())?;
-    let waiter = EventWaiter {
-        descriptor: owned,
-    };
+    let waiter = EventWaiter { descriptor: owned };
     let signaler = EventSignaler {
         descriptor: waiter.descriptor.try_clone()?,
     };
@@ -132,8 +132,20 @@ impl AsFd for EventSignaler {
     }
 }
 
+impl AsRawFd for EventSignaler {
+    fn as_raw_fd(&self) -> RawFd {
+        self.descriptor.as_raw_fd()
+    }
+}
+
 impl AsFd for EventWaiter {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.descriptor.as_fd()
+    }
+}
+
+impl AsRawFd for EventWaiter {
+    fn as_raw_fd(&self) -> RawFd {
+        self.descriptor.as_raw_fd()
     }
 }

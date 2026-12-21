@@ -4,7 +4,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap as Map;
 use std::convert::TryInto;
-use std::os::fd::AsFd;
+use std::os::fd::AsRawFd;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread;
@@ -25,9 +25,12 @@ use magma_gpu::util::MemoryMapping;
 use magma_gpu::util::OwnedDescriptor;
 use magma_gpu::util::Tube;
 use magma_gpu::util::TubeType;
-use magma_gpu::util::WaitContext;
 use magma_gpu::util::WritePipe;
 use magma_gpu::util::MAGMA_GPU_HANDLE_TYPE_MEM_SHM;
+use vmm_sys_util::epoll::ControlOperation;
+use vmm_sys_util::epoll::Epoll;
+use vmm_sys_util::epoll::EpollEvent;
+use vmm_sys_util::epoll::EventSet;
 
 use zerocopy::FromBytes;
 use zerocopy::IntoBytes;
@@ -216,11 +219,14 @@ impl CrossDomainContext {
             let (kill_evt, thread_kill_evt) = create_event_pair()?;
             let (resample_evt, thread_resample_evt) = create_event_pair()?;
 
-            let wait_ctx = WaitContext::new()?;
-            wait_ctx.add(
-                CROSS_DOMAIN_CONTEXT_CHANNEL_ID,
-                connection.as_fd(),
-            )?;
+            let epoll = Epoll::new().map_err(MagmaGpuError::from)?;
+            epoll
+                .ctl(
+                    ControlOperation::Add,
+                    connection.as_raw_fd(),
+                    EpollEvent::new(EventSet::IN, CROSS_DOMAIN_CONTEXT_CHANNEL_ID),
+                )
+                .map_err(MagmaGpuError::from)?;
 
             let state = Arc::new(CrossDomainState::new(
                 query_ring_id,
@@ -236,13 +242,8 @@ impl CrossDomainContext {
             let worker_result = thread::Builder::new()
                 .name("cross domain".to_string())
                 .spawn(move || -> RutabagaResult<()> {
-                    CrossDomainWorker::new(
-                        wait_ctx,
-                        thread_state,
-                        thread_items,
-                        thread_fence_handler,
-                    )
-                    .run(thread_kill_evt, thread_resample_evt)
+                    CrossDomainWorker::new(epoll, thread_state, thread_items, thread_fence_handler)
+                        .run(thread_kill_evt, thread_resample_evt)
                 });
 
             self.worker_thread = Some(worker_result.unwrap());

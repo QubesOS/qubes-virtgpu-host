@@ -6,6 +6,5 @@ pub mod event;
 pub mod memory_mapping;
 pub mod pipe;
 pub mod tube;
-pub mod wait_context;
 
 pub use memory_mapping::MemoryMapping;

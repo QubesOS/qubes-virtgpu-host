@@ -21,4 +21,3 @@ pub use sys::platform::pipe::create_pipe;
 pub use sys::platform::pipe::ReadPipe;
 pub use sys::platform::pipe::WritePipe;
 pub use sys::platform::tube::Tube;
-pub use sys::platform::wait_context::WaitContext;
