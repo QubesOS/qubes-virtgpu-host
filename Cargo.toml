@@ -21,7 +21,7 @@ broken_intra_doc_links = "deny"
 redundant_explicit_links = "deny"
 
 [workspace.lints.clippy]
-enum_glob_use = "deny"
+enum_glob_use = "allow"
 # groups
 correctness = { level = "deny", priority = -1 }
 suspicious = { level = "deny", priority = -1 }

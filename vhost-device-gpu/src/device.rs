@@ -221,15 +221,15 @@ impl VhostUserGpuBackendInner {
         match cmd {
             GpuCommand::GetDisplayInfo => {
                 warn!("virtio_gpu: GpuCommand::GetDisplayInfo unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::GetEdid(_) => {
                 warn!("virtio_gpu: GpuCommand::GetEdid unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::ResourceCreate2d(_) => {
                 warn!("virtio_gpu: GpuCommand::ResourceCreate2d unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::ResourceUnref(req) => {
                 *async_free = renderer.unref_resource(req.resource_id.into())?;
@@ -237,15 +237,15 @@ impl VhostUserGpuBackendInner {
             }
             GpuCommand::SetScanout(_) => {
                 warn!("virtio_gpu: GpuCommand::SetScanout unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::ResourceFlush(_) => {
                 warn!("virtio_gpu: GpuCommand::ResourceFlush unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::TransferToHost2d(_) => {
                 warn!("virtio_gpu: GpuCommand::TransferToHost2d unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::ResourceAttachBacking(req, iovecs) => {
                 renderer.attach_backing(req.resource_id.into(), mem, iovecs)
@@ -255,15 +255,15 @@ impl VhostUserGpuBackendInner {
             }
             GpuCommand::UpdateCursor(_) => {
                 warn!("virtio_gpu: GpuCommand::UpdateCursor unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::MoveCursor(_) => {
                 warn!("virtio_gpu: GpuCommand::MoveCursor unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::ResourceAssignUuid(_) => {
                 warn!("virtio_gpu: GpuCommand::ResourceAssignUuid unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::GetCapsetInfo(req) => renderer.get_capset_info(req.capset_index.into()),
             GpuCommand::GetCapset(req) => {
@@ -279,15 +279,15 @@ impl VhostUserGpuBackendInner {
             }
             GpuCommand::ResourceCreate3d(_) => {
                 warn!("virtio_gpu: GpuCommand::ResourceCreate3d unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::TransferToHost3d(_) => {
                 warn!("virtio_gpu: GpuCommand::TransferToHost3d unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::TransferFromHost3d(_) => {
                 warn!("virtio_gpu: GpuCommand::TransferFromHost3d unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::CmdSubmit3d {
                 fence_ids,
@@ -298,7 +298,7 @@ impl VhostUserGpuBackendInner {
             }
             GpuCommand::SetScanoutBlob(_) => {
                 warn!("virtio_gpu: GpuCommand::SetScanoutBlob unimplemented");
-                return Err(ErrUnspec);
+                Err(ErrUnspec)
             }
             GpuCommand::ResourceMapBlob(req) => {
                 renderer.resource_map_blob(req.resource_id.into(), req.offset.into())
@@ -536,7 +536,7 @@ impl VhostUserGpuBackendInner {
                 renderer.event_poll();
             }
             evt => {
-                if let Some(entry) = self.delayed_frees.borrow_mut().remove(&(evt as u32)) {
+                if let Some(entry) = self.delayed_frees.borrow_mut().remove(&u32::from(evt)) {
                     debug!("Handling delayed free event {entry:?} / {evt}");
                     let vring = &vrings
                         .get(CONTROL_QUEUE as usize)

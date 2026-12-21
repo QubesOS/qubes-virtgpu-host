@@ -903,7 +903,7 @@ impl GpuCommand {
                         Ok(entry) => {
                             let addr = GuestAddress(entry.addr.into());
                             let len: u32 = entry.length.into();
-                            vecs.push((addr, len as _))
+                            vecs.push((addr, len as usize))
                         }
                         Err(_) => return Err(GpuCommandDecodeError::DescriptorReadFailed),
                     }

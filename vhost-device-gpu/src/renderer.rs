@@ -6,7 +6,7 @@
 // SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
 
 use std::{
-    cell::RefCell,
+    cell::Cell,
     collections::BTreeMap,
     env,
     ffi::c_void,
@@ -136,7 +136,7 @@ struct VirtioGpuResource {
     size: u64,
     shmem_offset: Option<u64>,
     mem_guards: Vec<PtrGuardMut>, // no-op objects on KVM, but *very* real on Xen
-    release_event: Arc<RefCell<Option<EventFd>>>,
+    release_event: Cell<Option<EventFd>>,
 }
 
 pub struct Renderer {
@@ -360,6 +360,7 @@ impl Renderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn resource_create_blob(
         &mut self,
         ctx_id: u32,
@@ -414,7 +415,7 @@ impl Renderer {
             size,
             shmem_offset: None,
             mem_guards: guards.unwrap_or_default(),
-            release_event: Arc::new(RefCell::new(release_event)),
+            release_event: Cell::new(release_event),
         };
 
         // Rely on rutabaga to check for duplicate resource ids.
@@ -461,7 +462,7 @@ impl Renderer {
             .unwrap()
             .shmem_map(
                 &VhostUserMMap {
-                    shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as _,
+                    shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as u8,
                     padding: Default::default(),
                     fd_offset: 0,
                     shm_offset: offset,
@@ -492,7 +493,7 @@ impl Renderer {
             .as_ref()
             .unwrap()
             .shmem_unmap(&VhostUserMMap {
-                shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as _,
+                shmid: virtio_gpu_shm_id_VIRTIO_GPU_SHM_ID_HOST_VISIBLE as u8,
                 padding: Default::default(),
                 fd_offset: 0,
                 shm_offset: resource.shmem_offset.unwrap(),
