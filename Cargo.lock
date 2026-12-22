@@ -518,6 +518,7 @@ dependencies = [
  "libc",
  "log",
  "mockall",
+ "rustix",
  "rusty-fork",
  "rutabaga_gfx",
  "tempfile",
@@ -528,6 +529,7 @@ dependencies = [
  "virtio-queue",
  "vm-memory",
  "vmm-sys-util",
+ "wl-secproxy",
 ]
 
 [[package]]
@@ -652,6 +654,7 @@ dependencies = [
  "rustix",
  "thiserror 1.0.69",
  "vmm-sys-util",
+ "wl-secproxy",
  "zerocopy",
 ]
 

@@ -103,6 +103,7 @@ pub enum CrossDomainJob {
     AddReadPipe(u32),
     Finish,
     AddReadEvent(u32),
+    ProxySend(Vec<u8>, Vec<OwnedDescriptor>),
 }
 
 pub enum RingWrite<'a, T> {
@@ -119,6 +120,7 @@ pub struct CrossDomainState {
     pub query_ring_id: u32,
     pub channel_ring_id: u32,
     pub connection: Option<Tube>,
+    pub proxied: bool,
     pub jobs: CrossDomainJobs,
     pub jobs_cvar: Condvar,
 }
@@ -129,12 +131,14 @@ impl CrossDomainState {
         channel_ring_id: u32,
         context_resources: ContextResources,
         connection: Option<Tube>,
+        proxied: bool,
     ) -> CrossDomainState {
         CrossDomainState {
             query_ring_id,
             channel_ring_id,
             context_resources,
             connection,
+            proxied,
             jobs: Mutex::new(Some(VecDeque::new())),
             jobs_cvar: Condvar::new(),
         }

@@ -13,6 +13,7 @@ magma-gpu = { path = "magma-gpu" }
 libc = "0.2.192"
 rustix = { version = "1.0.7", features = ["fs"] }
 vmm-sys-util = { git = "https://github.com/QubesOS/rust-vmm", branch = "os-handle" }
+wl-secproxy = { path = "../wl-secproxy" }
 
 [build-dependencies]
 cc = "1"

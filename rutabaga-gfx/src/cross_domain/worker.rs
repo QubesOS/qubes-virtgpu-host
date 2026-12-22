@@ -13,6 +13,7 @@ use magma_gpu::util::DescriptorType;
 use magma_gpu::util::Error as MagmaGpuError;
 use magma_gpu::util::Handle as MagmaGpuHandle;
 use magma_gpu::util::MagmaDescriptorExt;
+use magma_gpu::util::OwnedDescriptor;
 use magma_gpu::util::WritePipe;
 use vmm_sys_util::epoll::ControlOperation;
 use vmm_sys_util::epoll::Epoll;
@@ -42,17 +43,25 @@ use crate::rutabaga_utils::RutabagaError;
 use crate::rutabaga_utils::RutabagaFence;
 use crate::rutabaga_utils::RutabagaFenceHandler;
 use crate::rutabaga_utils::RutabagaResult;
+use crate::rutabaga_utils::WaylandProxyFactory;
+use wl_secproxy::SecProxy;
+use wl_secproxy::VirtualClient;
 
 const CROSS_DOMAIN_DEFAULT_BUFFER_SIZE: usize = 4096;
 const CROSS_DOMAIN_MAX_SEND_RECV_SIZE: usize =
     CROSS_DOMAIN_DEFAULT_BUFFER_SIZE - size_of::<CrossDomainSendReceive>();
 const EPOLL_EVENTS_MAX: usize = 16;
 
+type FdAttachments = Vec<(usize, Vec<OwnedDescriptor>)>;
+type ProxyOutput = (Vec<u8>, FdAttachments);
+
 pub struct CrossDomainWorker {
     epoll: Epoll,
     state: Arc<CrossDomainState>,
     item_state: CrossDomainItemState,
     fence_handler: RutabagaFenceHandler,
+    proxy: Option<SecProxy>,
+    virtual_client: Option<VirtualClient>,
 }
 
 impl CrossDomainWorker {
@@ -67,6 +76,8 @@ impl CrossDomainWorker {
             state,
             item_state,
             fence_handler,
+            proxy: None,
+            virtual_client: None,
         }
     }
 
@@ -78,6 +89,12 @@ impl CrossDomainWorker {
         thread_resample_evt: &EventWaiter,
         receive_buf: &mut [u8],
     ) -> RutabagaResult<()> {
+        if self.proxy.is_some() {
+            if let Some((bytes, fds)) = self.dispatch_proxy()? {
+                return self.process_proxy_receive(fence, &bytes, fds);
+            }
+        }
+
         let mut events_buffer = [EpollEvent::default(); EPOLL_EVENTS_MAX];
         let num_events = loop {
             match self.epoll.wait(-1, &mut events_buffer) {
@@ -110,7 +127,18 @@ impl CrossDomainWorker {
 
             match connection_id {
                 CROSS_DOMAIN_CONTEXT_CHANNEL_ID => {
-                    self.process_receive(fence, receive_buf)?;
+                    if self.proxy.is_some() {
+                        match self.dispatch_proxy()? {
+                            Some((bytes, fds)) => {
+                                self.process_proxy_receive(fence, &bytes, fds)?;
+                            }
+                            None => {
+                                self.fence_handler.call(fence);
+                            }
+                        }
+                    } else {
+                        self.process_receive(fence, receive_buf)?;
+                    }
                 }
                 CROSS_DOMAIN_RESAMPLE_ID => {
                     // The resample event is triggered when the job queue is in the following state:
@@ -188,21 +216,15 @@ impl CrossDomainWorker {
         Ok(())
     }
 
-    fn process_receive(
+    fn convert_fds_to_identifiers(
         &mut self,
-        fence: RutabagaFence,
-        receive_buf: &mut [u8],
+        cmd_receive: &mut CrossDomainSendReceive,
+        files: Vec<OwnedDescriptor>,
     ) -> RutabagaResult<()> {
-        let (len, files) = self.state.receive_msg(receive_buf)?;
-        let mut cmd_receive: CrossDomainSendReceive = Default::default();
-
         let num_files = files.len();
-        cmd_receive.hdr.cmd = CROSS_DOMAIN_CMD_RECEIVE;
-        cmd_receive.num_identifiers = files
-            .len()
+        cmd_receive.num_identifiers = num_files
             .try_into()
             .map_err(MagmaGpuError::TryFromIntError)?;
-        cmd_receive.opaque_data_size = len.try_into().map_err(MagmaGpuError::TryFromIntError)?;
 
         let iter = cmd_receive
             .identifiers
@@ -264,7 +286,19 @@ impl CrossDomainWorker {
                 }
             }
         }
+        Ok(())
+    }
 
+    fn process_receive(
+        &mut self,
+        fence: RutabagaFence,
+        receive_buf: &mut [u8],
+    ) -> RutabagaResult<()> {
+        let (len, files) = self.state.receive_msg(receive_buf)?;
+        let mut cmd_receive: CrossDomainSendReceive = Default::default();
+        cmd_receive.hdr.cmd = CROSS_DOMAIN_CMD_RECEIVE;
+        cmd_receive.opaque_data_size = len.try_into().map_err(MagmaGpuError::TryFromIntError)?;
+        self.convert_fds_to_identifiers(&mut cmd_receive, files)?;
         self.state.write_to_ring(
             RingWrite::Write(cmd_receive, Some(&receive_buf[0..len])),
             self.state.channel_ring_id,
@@ -273,10 +307,57 @@ impl CrossDomainWorker {
         Ok(())
     }
 
+    fn process_proxy_receive(
+        &mut self,
+        fence: RutabagaFence,
+        data: &[u8],
+        fd_attachments: FdAttachments,
+    ) -> RutabagaResult<()> {
+        let mut all_fds: Vec<OwnedDescriptor> = Vec::new();
+        for (_, mut fds) in fd_attachments {
+            all_fds.append(&mut fds);
+        }
+        let mut cmd_receive: CrossDomainSendReceive = Default::default();
+        cmd_receive.hdr.cmd = CROSS_DOMAIN_CMD_RECEIVE;
+        cmd_receive.opaque_data_size = data
+            .len()
+            .try_into()
+            .map_err(MagmaGpuError::TryFromIntError)?;
+        self.convert_fds_to_identifiers(&mut cmd_receive, all_fds)?;
+        self.state.write_to_ring(
+            RingWrite::Write(cmd_receive, Some(data)),
+            self.state.channel_ring_id,
+        )?;
+        self.fence_handler.call(fence);
+        Ok(())
+    }
+
+    fn dispatch_proxy(&mut self) -> RutabagaResult<Option<ProxyOutput>> {
+        let Some(ref proxy) = self.proxy else {
+            return Ok(None);
+        };
+        let Some(ref vc) = self.virtual_client else {
+            return Ok(None);
+        };
+        proxy
+            .before_poll()
+            .map_err(|_| MagmaGpuError::WithContext("proxy before_poll failed"))?;
+        proxy
+            .dispatch_available()
+            .map_err(|_| MagmaGpuError::WithContext("proxy dispatch failed"))?;
+        let (bytes, fds) = vc.sendmsg(CROSS_DOMAIN_MAX_SEND_RECV_SIZE);
+        if bytes.is_empty() && fds.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some((bytes, fds)))
+        }
+    }
+
     pub fn run(
         &mut self,
         thread_kill_evt: EventWaiter,
         thread_resample_evt: EventWaiter,
+        proxy_factory: Option<(WaylandProxyFactory, std::path::PathBuf)>,
     ) -> RutabagaResult<()> {
         self.epoll
             .ctl(
@@ -292,6 +373,23 @@ impl CrossDomainWorker {
                 EpollEvent::new(EventSet::IN, CROSS_DOMAIN_KILL_ID),
             )
             .map_err(MagmaGpuError::from)?;
+
+        if let Some((factory, path)) = proxy_factory {
+            let (proxy, virtual_client) = factory(&path).map_err(|e| {
+                error!("Proxy factory failed: {e}");
+                MagmaGpuError::WithContext("proxy factory failed")
+            })?;
+            self.epoll
+                .ctl(
+                    ControlOperation::Add,
+                    proxy.poll_fd(),
+                    EpollEvent::new(EventSet::IN, CROSS_DOMAIN_CONTEXT_CHANNEL_ID),
+                )
+                .map_err(MagmaGpuError::from)?;
+            self.proxy = Some(proxy);
+            self.virtual_client = Some(virtual_client);
+        }
+
         let mut receive_buf: Vec<u8> = vec![0; CROSS_DOMAIN_MAX_SEND_RECV_SIZE];
 
         while let Some(job) = self.state.wait_for_job() {
@@ -303,6 +401,13 @@ impl CrossDomainWorker {
                             error!("Worker halting due to: {e}");
                             self.fence_handler.call(fence);
                             return Err(e);
+                        }
+                    }
+                }
+                CrossDomainJob::ProxySend(data, fds) => {
+                    if let Some(ref vc) = self.virtual_client {
+                        if let Err(e) = vc.recvmsg(&data, fds) {
+                            error!("Proxy recvmsg failed: {e}");
                         }
                     }
                 }
@@ -350,7 +455,12 @@ impl CrossDomainWorker {
                         }
                     }
                 }
-                CrossDomainJob::Finish => return Ok(()),
+                CrossDomainJob::Finish => {
+                    if let Some(ref proxy) = self.proxy {
+                        proxy.destroy();
+                    }
+                    return Ok(());
+                }
             }
         }
 

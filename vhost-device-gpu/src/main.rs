@@ -5,7 +5,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
 
-use std::{path::PathBuf, process::exit};
+use std::{path::PathBuf, process::exit, rc::Rc, sync::Arc};
 
 use clap::{Parser, ValueEnum};
 use log::{error, info, warn};
@@ -14,6 +14,7 @@ use qubes_virtgpu_host::{
     sandbox::{apply_sandbox, collect_sandbox_paths},
     GpuCapset, GpuConfig, GpuConfigBuilder, GpuConfigError,
 };
+use rutabaga_gfx::WaylandProxyFactory;
 use vhost::vhost_user::Listener;
 use vhost_user_backend::VhostUserDaemon;
 use vm_memory::{GuestMemoryAtomic, GuestMemoryMmap};
@@ -67,9 +68,23 @@ pub struct GpuFlagsArgs {
     /// Disable sandboxing
     #[clap(long)]
     pub no_sandbox: bool,
+
+    /// Disable the Wayland security proxy and connect directly to the compositor
+    #[clap(long)]
+    pub no_proxy: bool,
+
+    /// Decoration background color as #rrggbbaa (default: #8ff0a4fa)
+    #[clap(long, value_name = "COLOR")]
+    pub background: Option<String>,
+
+    /// Decoration border thickness in pixels (default: 4)
+    #[clap(long, value_name = "N")]
+    pub thickness: Option<u8>,
 }
 
-pub fn config_from_args(args: GpuArgs) -> Result<(PathBuf, GpuConfig, bool), GpuConfigError> {
+pub fn config_from_args(
+    args: GpuArgs,
+) -> Result<(PathBuf, GpuConfig, bool, Option<WaylandProxyFactory>), GpuConfigError> {
     let gpu_device = args.flags.gpu_device.clone();
     let no_sandbox = args.flags.no_sandbox;
 
@@ -84,8 +99,38 @@ pub fn config_from_args(args: GpuArgs) -> Result<(PathBuf, GpuConfig, bool), Gpu
         builder = builder.set_gpu_device(gpu_device);
     }
 
+    let factory: Option<WaylandProxyFactory> = if args.flags.no_proxy {
+        None
+    } else {
+        let defaults = wl_secproxy::SecProxyConfig::default();
+        let background = match args.flags.background {
+            Some(ref hex) => wl_secproxy::BgColor::from_hex(hex)
+                .map_err(|e| GpuConfigError::InvalidProxyConfig(e.to_string()))?,
+            None => defaults.background,
+        };
+        let config = wl_secproxy::SecProxyConfig {
+            background,
+            thickness: args.flags.thickness.unwrap_or(defaults.thickness),
+        };
+        Some(Arc::new(move |path: &std::path::Path| {
+            let socket = rustix::net::socket_with(
+                rustix::net::AddressFamily::UNIX,
+                rustix::net::SocketType::STREAM,
+                rustix::net::SocketFlags::CLOEXEC,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+            let addr = rustix::net::SocketAddrUnix::new(path).map_err(|e| e.to_string())?;
+            rustix::net::connect(&socket, &addr).map_err(|e| e.to_string())?;
+            let proxy =
+                wl_secproxy::SecProxy::new(config, &Rc::new(socket)).map_err(|e| e.to_string())?;
+            let client = proxy.add_virtual_client().map_err(|e| e.to_string())?;
+            Ok((proxy, client))
+        }))
+    };
+
     let config = builder.build()?;
-    Ok((args.socket_path, config, no_sandbox))
+    Ok((args.socket_path, config, no_sandbox, factory))
 }
 
 pub fn main() {
@@ -93,7 +138,7 @@ pub fn main() {
 
     let args = GpuArgs::parse();
 
-    let (socket_path, config, no_sandbox) = match config_from_args(args) {
+    let (socket_path, config, no_sandbox, proxy_factory) = match config_from_args(args) {
         Ok(config) => config,
         Err(e) => {
             error!("{e}");
@@ -108,7 +153,7 @@ pub fn main() {
     };
 
     info!("Starting backend");
-    let backend = match VhostUserGpuBackend::new(config) {
+    let backend = match VhostUserGpuBackend::new(config, proxy_factory) {
         Ok(b) => b,
         Err(e) => {
             error!("Could not create backend: {e}");

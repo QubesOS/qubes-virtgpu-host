@@ -30,6 +30,8 @@ virtio-queue = { workspace = true }
 vm-memory = { workspace = true }
 vmm-sys-util = { workspace = true }
 bitflags = "2.11.1"
+rustix = { version = "1.1", features = ["net"] }
+wl-secproxy = { path = "../wl-secproxy" }
 
 [dev-dependencies]
 assert_matches = "1.5"

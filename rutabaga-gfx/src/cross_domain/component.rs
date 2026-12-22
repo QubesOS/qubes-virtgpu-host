@@ -22,6 +22,7 @@ use crate::rutabaga_utils::RutabagaFenceHandler;
 use crate::rutabaga_utils::RutabagaIovec;
 use crate::rutabaga_utils::RutabagaPath;
 use crate::rutabaga_utils::RutabagaResult;
+use crate::rutabaga_utils::WaylandProxyFactory;
 use crate::rutabaga_utils::RUTABAGA_BLOB_FLAG_USE_MAPPABLE;
 use crate::rutabaga_utils::RUTABAGA_BLOB_MEM_GUEST;
 use crate::RutabagaHandle;
@@ -33,6 +34,7 @@ pub struct CrossDomain {
     fence_handler: RutabagaFenceHandler,
     internal_sockets: Arc<Mutex<Map<u128, Tube>>>,
     use_shareable_ring_blob: bool,
+    wayland_proxy_factory: Option<WaylandProxyFactory>,
 }
 
 impl CrossDomain {
@@ -41,12 +43,14 @@ impl CrossDomain {
         paths: Option<Vec<RutabagaPath>>,
         fence_handler: RutabagaFenceHandler,
         use_shareable_ring_blob: bool,
+        wayland_proxy_factory: Option<WaylandProxyFactory>,
     ) -> RutabagaResult<Box<dyn RutabagaComponent>> {
         Ok(Box::new(CrossDomain {
             paths,
             fence_handler,
             internal_sockets: Arc::new(Mutex::new(Map::new())),
             use_shareable_ring_blob,
+            wayland_proxy_factory,
         }))
     }
 }
@@ -114,6 +118,7 @@ impl RutabagaComponent for CrossDomain {
             worker_thread: None,
             resample_evt: None,
             kill_evt: None,
+            wayland_proxy_factory: self.wayland_proxy_factory.clone(),
         }))
     }
 

@@ -175,6 +175,17 @@ pub struct RutabagaPath {
     pub path_type: u32,
 }
 
+/// Factory for creating a Wayland security proxy on the cross-domain worker thread.
+///
+/// The closure is `Send + Sync` so it can cross thread boundaries, but the
+/// returned `SecProxy` and `VirtualClient` are `!Send` — they are created and
+/// used entirely on the worker thread. Takes the compositor socket path.
+pub type WaylandProxyFactory = std::sync::Arc<
+    dyn Fn(&std::path::Path) -> Result<(wl_secproxy::SecProxy, wl_secproxy::VirtualClient), String>
+        + Send
+        + Sync,
+>;
+
 /// Enumeration of possible rutabaga components.
 #[repr(u8)]
 #[derive(Copy, Clone, Eq, PartialEq, PartialOrd, Ord)]

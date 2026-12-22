@@ -27,6 +27,7 @@ use crate::rutabaga_utils::RutabagaIovec;
 use crate::rutabaga_utils::RutabagaPath;
 use crate::rutabaga_utils::RutabagaResult;
 use crate::rutabaga_utils::VirglRendererFlags;
+use crate::rutabaga_utils::WaylandProxyFactory;
 use crate::rutabaga_utils::RUTABAGA_CAPSET_CROSS_DOMAIN;
 use crate::rutabaga_utils::RUTABAGA_CAPSET_DRM;
 use crate::rutabaga_utils::RUTABAGA_CONTEXT_INIT_CAPSET_ID_MASK;
@@ -764,6 +765,7 @@ pub struct RutabagaBuilder {
     capset_mask: u64,
     use_shareable_ring_blob: bool,
     paths: Option<RutabagaPaths>,
+    wayland_proxy_factory: Option<WaylandProxyFactory>,
 }
 
 impl RutabagaBuilder {
@@ -775,6 +777,7 @@ impl RutabagaBuilder {
             capset_mask,
             use_shareable_ring_blob: false,
             paths: None,
+            wayland_proxy_factory: None,
         }
     }
 
@@ -793,6 +796,15 @@ impl RutabagaBuilder {
     /// Set rutabaga paths for the RutabagaBuilder
     pub fn set_rutabaga_paths(mut self, paths: Option<Vec<RutabagaPath>>) -> RutabagaBuilder {
         self.paths = paths;
+        self
+    }
+
+    /// Set the Wayland security proxy factory for cross-domain Wayland channels.
+    pub fn set_wayland_proxy_factory(
+        mut self,
+        factory: Option<WaylandProxyFactory>,
+    ) -> RutabagaBuilder {
+        self.wayland_proxy_factory = factory;
         self
     }
 
@@ -848,6 +860,7 @@ impl RutabagaBuilder {
                     self.paths.clone(),
                     self.fence_handler.clone(),
                     self.use_shareable_ring_blob,
+                    self.wayland_proxy_factory.clone(),
                 )?;
 
                 rutabaga_components.insert(RutabagaComponentType::CrossDomain, component);

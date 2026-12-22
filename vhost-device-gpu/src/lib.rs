@@ -104,6 +104,8 @@ impl GpuConfigBuilder {
 pub enum GpuConfigError {
     #[error("Failed to open GPU device '{0}': {1}")]
     InvalidGpuDevice(PathBuf, std::io::Error),
+    #[error("Invalid proxy configuration: {0}")]
+    InvalidProxyConfig(String),
 }
 
 impl GpuConfig {

@@ -178,7 +178,12 @@ pub fn rutabaga_paths(gpu_config: &GpuConfig) -> Vec<RutabagaPath> {
 }
 
 impl Renderer {
-    pub fn new(queue_ctl: &VringRwLock, gpu_config: &GpuConfig, backend: Option<Backend>) -> Self {
+    pub fn new(
+        queue_ctl: &VringRwLock,
+        gpu_config: &GpuConfig,
+        proxy_factory: Option<rutabaga_gfx::WaylandProxyFactory>,
+        backend: Option<Backend>,
+    ) -> Self {
         let rutabaga_paths = rutabaga_paths(gpu_config);
 
         let fence_state = Arc::new(Mutex::new(FenceState::default()));
@@ -190,6 +195,7 @@ impl Renderer {
             // Since vhost-user-gpu is out-of-process this is the only type of blob resource that
             // could work, so this is always enabled
             .set_use_shareable_ring_blob(true)
+            .set_wayland_proxy_factory(proxy_factory)
             .build()
             .expect("Failed to build Rutabaga");
 

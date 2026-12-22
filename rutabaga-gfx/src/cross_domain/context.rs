@@ -56,6 +56,7 @@ use crate::cross_domain::cross_domain_protocol::CrossDomainReadWrite;
 use crate::cross_domain::cross_domain_protocol::CrossDomainSendReceive;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CHANNEL_RING;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CHANNEL_TYPE_INTERNAL_SOCKET;
+use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CHANNEL_TYPE_WAYLAND;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_ASSIGN_SOCKET_UUID;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_GET_IMAGE_REQUIREMENTS;
 use crate::cross_domain::cross_domain_protocol::CROSS_DOMAIN_CMD_INIT;
@@ -78,6 +79,7 @@ use crate::rutabaga_utils::RutabagaFence;
 use crate::rutabaga_utils::RutabagaFenceHandler;
 use crate::rutabaga_utils::RutabagaPath;
 use crate::rutabaga_utils::RutabagaResult;
+use crate::rutabaga_utils::WaylandProxyFactory;
 use crate::rutabaga_utils::RUTABAGA_BLOB_MEM_GUEST;
 use crate::rutabaga_utils::RUTABAGA_BLOB_MEM_HOST3D;
 use crate::rutabaga_utils::RUTABAGA_MAP_ACCESS_RW;
@@ -95,6 +97,7 @@ pub struct CrossDomainContext {
     pub worker_thread: Option<thread::JoinHandle<RutabagaResult<()>>>,
     pub resample_evt: Option<EventSignaler>,
     pub kill_evt: Option<EventSignaler>,
+    pub wayland_proxy_factory: Option<WaylandProxyFactory>,
 }
 
 /// Computes image requirements (strides, offsets, size) from width, height, and DRM format.
@@ -206,32 +209,57 @@ impl CrossDomainContext {
                 return Err(RutabagaError::InvalidResourceId);
             }
 
-            let connection = if cmd_init.channel_type == CROSS_DOMAIN_CHANNEL_TYPE_INTERNAL_SOCKET {
-                self.get_internal_socket_connection(u128::from_le_bytes(
-                    cmd_init.internal_socket_uuid,
-                ))?
-            } else {
-                self.get_connection(cmd_init)?
-            };
+            let (connection, proxy_factory) =
+                if cmd_init.channel_type == CROSS_DOMAIN_CHANNEL_TYPE_INTERNAL_SOCKET {
+                    (
+                        Some(self.get_internal_socket_connection(u128::from_le_bytes(
+                            cmd_init.internal_socket_uuid,
+                        ))?),
+                        None,
+                    )
+                } else if cmd_init.channel_type == CROSS_DOMAIN_CHANNEL_TYPE_WAYLAND {
+                    match &self.wayland_proxy_factory {
+                        Some(factory) => {
+                            let paths = self
+                                .paths
+                                .take()
+                                .ok_or(RutabagaError::InvalidCrossDomainChannel)?;
+                            let path = paths
+                                .iter()
+                                .find(|path| path.path_type == cmd_init.channel_type)
+                                .ok_or(RutabagaError::InvalidCrossDomainChannel)?
+                                .path
+                                .clone();
+                            (None, Some((factory.clone(), path)))
+                        }
+                        None => (Some(self.get_connection(cmd_init)?), None),
+                    }
+                } else {
+                    (Some(self.get_connection(cmd_init)?), None)
+                };
 
             // This end signals, the worker thread waits.
             let (kill_evt, thread_kill_evt) = create_event_pair()?;
             let (resample_evt, thread_resample_evt) = create_event_pair()?;
 
             let epoll = Epoll::new().map_err(MagmaGpuError::from)?;
-            epoll
-                .ctl(
-                    ControlOperation::Add,
-                    connection.as_raw_fd(),
-                    EpollEvent::new(EventSet::IN, CROSS_DOMAIN_CONTEXT_CHANNEL_ID),
-                )
-                .map_err(MagmaGpuError::from)?;
+            if let Some(ref conn) = connection {
+                epoll
+                    .ctl(
+                        ControlOperation::Add,
+                        conn.as_raw_fd(),
+                        EpollEvent::new(EventSet::IN, CROSS_DOMAIN_CONTEXT_CHANNEL_ID),
+                    )
+                    .map_err(MagmaGpuError::from)?;
+            }
 
+            let proxied = proxy_factory.is_some();
             let state = Arc::new(CrossDomainState::new(
                 query_ring_id,
                 channel_ring_id,
                 context_resources,
-                Some(connection),
+                connection,
+                proxied,
             ));
 
             let thread_state = state.clone();
@@ -242,7 +270,7 @@ impl CrossDomainContext {
                 .name("cross domain".to_string())
                 .spawn(move || -> RutabagaResult<()> {
                     CrossDomainWorker::new(epoll, thread_state, thread_items, thread_fence_handler)
-                        .run(thread_kill_evt, thread_resample_evt)
+                        .run(thread_kill_evt, thread_resample_evt, proxy_factory)
                 });
 
             self.worker_thread = Some(worker_result.unwrap());
@@ -255,6 +283,7 @@ impl CrossDomainContext {
                 channel_ring_id,
                 context_resources,
                 None,
+                false,
             )));
         }
 
@@ -378,7 +407,12 @@ impl CrossDomainContext {
         }
 
         if let (Some(state), Some(ref resample_evt)) = (&self.state, &self.resample_evt) {
-            state.send_msg(opaque_data, &descriptors)?;
+            if state.proxied {
+                state.add_job(CrossDomainJob::ProxySend(opaque_data.to_vec(), descriptors));
+                resample_evt.signal()?;
+            } else {
+                state.send_msg(opaque_data, &descriptors)?;
+            }
 
             if let Some(read_pipe_id) = read_pipe_id_opt {
                 state.add_job(CrossDomainJob::AddReadPipe(read_pipe_id));

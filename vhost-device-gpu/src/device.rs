@@ -148,6 +148,7 @@ struct VhostUserGpuBackendInner {
     exit_notifier: EventNotifier,
     mem: Option<GuestMemoryAtomic<GuestMemoryMmap>>,
     gpu_config: GpuConfig,
+    proxy_factory: Option<rutabaga_gfx::WaylandProxyFactory>,
     acked_features: u64,
 
     delayed_frees: RefCell<HashMap<u32, DelayedFreeEntry>>,
@@ -162,7 +163,10 @@ pub struct VhostUserGpuBackend {
 }
 
 impl VhostUserGpuBackend {
-    pub fn new(gpu_config: GpuConfig) -> Result<Arc<Self>> {
+    pub fn new(
+        gpu_config: GpuConfig,
+        proxy_factory: Option<rutabaga_gfx::WaylandProxyFactory>,
+    ) -> Result<Arc<Self>> {
         info!("GpuBackend using capsets: {}", gpu_config.capsets());
         let (exit_consumer, exit_notifier) = new_event_consumer_and_notifier(EventFlag::NONBLOCK)
             .map_err(|_| Error::EventFdFailed)?;
@@ -182,6 +186,7 @@ impl VhostUserGpuBackend {
             exit_notifier,
             mem: None,
             gpu_config,
+            proxy_factory,
             acked_features: 0x0,
             delayed_frees: RefCell::new(HashMap::new()),
             extra_eventfd_queue: RefCell::new(Vec::new()),
@@ -589,7 +594,12 @@ impl VhostUserGpuBackendInner {
             Renderer,
             TLS_NULL,
             |control_vring, backend| -> io::Result<Renderer> {
-                Ok(Renderer::new(control_vring, &self.gpu_config, backend))
+                Ok(Renderer::new(
+                    control_vring,
+                    &self.gpu_config,
+                    self.proxy_factory.clone(),
+                    backend,
+                ))
             },
             self,
             device_event,
