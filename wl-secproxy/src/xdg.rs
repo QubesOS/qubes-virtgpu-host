@@ -38,7 +38,7 @@ use crate::{
     client_buffer,
     deco::Deco,
     globals::Globals,
-    util::{Bounds, Edges},
+    util::{self, Bounds, Edges},
 };
 
 pub struct ClientWlCompositor;
@@ -141,7 +141,9 @@ impl WlSurfaceHandler for ClientWlSurface {
 
     fn handle_commit(&mut self, slf: &Rc<WlSurface>) {
         log::debug!("commit {slf:?}");
-        refresh_deco(slf, self);
+        if !refresh_deco(slf, self) {
+            return;
+        }
         slf.send_commit();
         for child in self.children.borrow().iter() {
             if let Ok(h) = child.try_get_handler_ref::<ClientWlSurface>() {
@@ -351,34 +353,39 @@ fn deco_update(
     start: &Rc<WlSurface>,
     start_h: &ClientWlSurface,
     deco: &Rc<Deco>,
-) {
+) -> bool {
     let Some(bounds) = reclamp_tree(root, root_data, start, start_h) else {
-        return;
+        return true;
     };
     deco.set_union_bounds(cap_bounds(bounds));
     if let Err(e) = deco.handle_commit() {
         log::error!("decoration draw failed: {e}");
+        util::fail_closed(root, "decoration draw failed");
+        return false;
     }
+    true
 }
 
 /// Recomputes the union bounds of the tree containing `start` and redraws
 /// its decoration, if any. Called before forwarding every surface commit so
 /// the decoration always covers the content the commit is about to show.
-fn refresh_deco(start: &Rc<WlSurface>, start_h: &ClientWlSurface) {
+/// Returns false when the proxy was torn down and the commit must not be
+/// forwarded.
+fn refresh_deco(start: &Rc<WlSurface>, start_h: &ClientWlSurface) -> bool {
     let Some((root, root_data)) = tree_root(start, start_h) else {
-        return;
+        return true;
     };
     let Some(xdg_surface) = root_data.xdg_surface.clone() else {
-        return;
+        return true;
     };
     let Ok(xdg_h) = xdg_surface.try_get_handler_ref::<ClientXdgSurface>() else {
-        return;
+        return true;
     };
     let Some(deco) = xdg_h.deco.clone() else {
-        return;
+        return true;
     };
     drop(xdg_h);
-    deco_update(&root, &root_data, start, start_h, &deco);
+    deco_update(&root, &root_data, start, start_h, &deco)
 }
 
 /// Clamps a subsurface position so the subsurface stays within
@@ -656,7 +663,7 @@ impl XdgSurfaceHandler for ClientXdgSurface {
             Ok(deco) => deco,
             Err(e) => {
                 log::error!("failed to create decoration: {e}");
-                slf.send_get_toplevel(id);
+                util::fail_closed(slf, "decoration creation failed");
                 return;
             }
         };
@@ -665,7 +672,9 @@ impl XdgSurfaceHandler for ClientXdgSurface {
         slf.send_get_toplevel(id);
         if let Ok(surf_h) = self.surface.try_get_handler_ref::<ClientWlSurface>() {
             let data = surf_data(&surf_h);
-            deco_update(&self.surface, &data, &self.surface, &surf_h, &deco);
+            if !deco_update(&self.surface, &data, &self.surface, &surf_h, &deco) {
+                return;
+            }
         }
         // To the actual compositor, we're the client, so *it* should hear that we hard-prefer "client" side deco
         if let Some(ref deco_mgr) = self.globals.zxdg_decoration_manager_v1 {
@@ -682,19 +691,19 @@ impl XdgSurfaceHandler for ClientXdgSurface {
         parent: Option<&Rc<XdgSurface>>,
         positioner: &Rc<XdgPositioner>,
     ) {
-        if let Some(parent) = parent {
-            let parent_handler = parent.get_handler_ref::<ClientXdgSurface>();
-            //     self.deco.subsurface.send_place_below(&handler.wl_surface); .. welp
-            if let Some(ref deco) = parent_handler.deco {
-                let mut pos_handler = positioner.get_handler_mut::<ClientXdgPositioner>();
-                pos_handler.parent_assigned(positioner, deco);
-            } else {
-                log::warn!("no parent toplevel decoration for popup");
-            }
+        let Some(parent) = parent else {
+            util::fail_closed(slf, "popup without parent");
+            return;
+        };
+        let parent_handler = parent.get_handler_ref::<ClientXdgSurface>();
+        //     self.deco.subsurface.send_place_below(&handler.wl_surface); .. welp
+        if let Some(ref deco) = parent_handler.deco {
+            let mut pos_handler = positioner.get_handler_mut::<ClientXdgPositioner>();
+            pos_handler.parent_assigned(positioner, deco);
         } else {
-            log::warn!("no parent for popup");
+            log::warn!("no parent toplevel decoration for popup");
         }
-        slf.send_get_popup(id, parent, positioner);
+        slf.send_get_popup(id, Some(parent), positioner);
     }
 
     fn handle_set_window_geometry(

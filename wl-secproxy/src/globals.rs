@@ -29,7 +29,7 @@ pub use wl_proxy::protocols::{
     },
 };
 
-use crate::{ProxyError, SecProxyConfig, seat::ProxyWlSeat, xdg};
+use crate::{SecProxyConfig, seat::ProxyWlSeat, xdg};
 
 #[allow(dead_code)]
 pub struct Globals {
@@ -98,15 +98,7 @@ impl WlRegistryHandler for ClientWlRegistry {
                 id.interface().name(),
                 id.version()
             );
-            if let Some(client) = id.client() {
-                // wl_display error code 1: invalid_method
-                client.display().send_error(
-                    slf.clone(),
-                    1,
-                    "wl_registry.bind: global not advertised, interface mismatch, or invalid version",
-                );
-                client.disconnect();
-            }
+            crate::util::fail_closed(slf, "invalid wl_registry.bind");
             return;
         }
         match id.interface() {
@@ -250,8 +242,11 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
                 let $field = match display.$field.clone() {
                     Some(f) => f,
                     _ => {
-                        log::error!("Server does not support {}", stringify!($field));
-                        display.fatal_error = Some(ProxyError::MissingGlobal(stringify!($field)));
+                        log::error!(
+                            "Server does not support required global {}",
+                            stringify!($field)
+                        );
+                        crate::util::fail_closed(&self.wl_display, "missing required global");
                         return;
                     }
                 };
@@ -286,8 +281,6 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
 
 pub struct ClientWlDisplay {
     config: SecProxyConfig,
-    /// Set when a required global is missing; the proxy should be torn down.
-    pub fatal_error: Option<ProxyError>,
     /// The proxy-created wl_registry object.
     registry: Option<Rc<WlRegistry>>,
     /// The wl_registry objects created by the client before our initial roundtrip has
@@ -332,7 +325,6 @@ impl ClientWlDisplay {
     pub fn new(config: SecProxyConfig) -> Self {
         Self {
             config,
-            fatal_error: None,
             registry: None,
             client_registries_without_handlers: Vec::new(),
             globals: None,

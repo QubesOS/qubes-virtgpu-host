@@ -33,8 +33,6 @@ pub enum ProxyError {
     State(StateError),
     /// An I/O error (e.g. creating a memfd for decoration buffers).
     Io(std::io::Error),
-    /// The compositor does not support a required global.
-    MissingGlobal(&'static str),
 }
 
 impl fmt::Display for ProxyError {
@@ -42,9 +40,6 @@ impl fmt::Display for ProxyError {
         match self {
             Self::State(e) => write!(f, "wayland proxy state error: {e}"),
             Self::Io(e) => write!(f, "I/O error: {e}"),
-            Self::MissingGlobal(name) => {
-                write!(f, "server does not support required global {name}")
-            }
         }
     }
 }
