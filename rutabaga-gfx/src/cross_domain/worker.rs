@@ -407,7 +407,8 @@ impl CrossDomainWorker {
                 CrossDomainJob::ProxySend(data, fds) => {
                     if let Some(ref vc) = self.virtual_client {
                         if let Err(e) = vc.recvmsg(&data, fds) {
-                            error!("Proxy recvmsg failed: {e}");
+                            error!("Worker halting due to: proxy recvmsg failed: {e}");
+                            return Err(MagmaGpuError::WithContext("proxy recvmsg failed").into());
                         }
                     }
                 }
