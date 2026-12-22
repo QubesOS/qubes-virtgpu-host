@@ -45,6 +45,27 @@ pub struct Globals {
     pub xdg_wm_base: Rc<XdgWmBase>,
 }
 
+/// Globals the guest may see and bind. Everything else (data device, screencopy,
+/// foreign-toplevel, virtual keyboard, layer shell, ...) is withheld: binding it
+/// would connect the guest straight to the host compositor.
+fn guest_global_allowed(interface: ObjectInterface) -> bool {
+    use ObjectInterface::*;
+    matches!(
+        interface,
+        WlCompositor
+            | WlShm
+            | WlSubcompositor
+            | WlSeat
+            | WlOutput
+            | XdgWmBase
+            | WpViewporter
+            | ZwpLinuxDmabufV1
+            | WpFractionalScaleManagerV1
+            | WpCursorShapeManagerV1
+            | ZwpTabletManagerV2
+    )
+}
+
 /// Handler for the client-facing wl_registry: filters globals and sets up
 /// per-interface handlers for bound objects.
 pub struct ClientWlRegistry {
@@ -65,6 +86,29 @@ impl ClientWlRegistry {
 
 impl WlRegistryHandler for ClientWlRegistry {
     fn handle_bind(&mut self, slf: &Rc<WlRegistry>, name: u32, id: Rc<dyn Object>) {
+        let valid = match self.mapper.advertised_global(name) {
+            Some((interface, version)) => {
+                interface == id.interface() && id.version() > 0 && id.version() <= version
+            }
+            None => false,
+        };
+        if !valid {
+            log::warn!(
+                "refusing guest bind of {} v{} to global {name}",
+                id.interface().name(),
+                id.version()
+            );
+            if let Some(client) = id.client() {
+                // wl_display error code 1: invalid_method
+                client.display().send_error(
+                    slf.clone(),
+                    1,
+                    "wl_registry.bind: global not advertised, interface mismatch, or invalid version",
+                );
+                client.disconnect();
+            }
+            return;
+        }
         match id.interface() {
             WlCompositor::INTERFACE => id
                 .downcast::<WlCompositor>()
@@ -111,11 +155,19 @@ impl WlRegistryHandler for ClientWlRegistry {
                 .add_synthetic_global(slf, ZxdgDecorationManagerV1, 1);
         }
         match interface {
-            ZxdgDecorationManagerV1 | WpSecurityContextManagerV1 => {
+            ZxdgDecorationManagerV1 => {
                 self.mapper.ignore_global(name);
             }
+            _ if guest_global_allowed(interface) => {
+                self.mapper.forward_global(
+                    slf,
+                    name,
+                    interface,
+                    version.min(interface.xml_version()),
+                );
+            }
             _ => {
-                self.mapper.forward_global(slf, name, interface, version);
+                self.mapper.ignore_global(name);
             }
         }
     }

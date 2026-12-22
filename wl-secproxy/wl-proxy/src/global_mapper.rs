@@ -16,6 +16,8 @@ use {
 pub struct GlobalMapper {
     server_to_client: HashMap<u32, Option<u32>>,
     client_to_server: Vec<Option<u32>>,
+    /// Client-facing global name -> (interface, advertised version).
+    client_globals: HashMap<u32, (ObjectInterface, u32)>,
 }
 
 impl Default for GlobalMapper {
@@ -25,6 +27,7 @@ impl Default for GlobalMapper {
         Self {
             server_to_client,
             client_to_server: vec![None],
+            client_globals: HashMap::new(),
         }
     }
 }
@@ -136,6 +139,12 @@ impl GlobalMapper {
         self.server_to_client.insert(name, None);
     }
 
+    /// Returns the interface and advertised version of a client-facing global name,
+    /// if that name was announced to the client and has not been removed since.
+    pub fn advertised_global(&self, client_name: u32) -> Option<(ObjectInterface, u32)> {
+        self.client_globals.get(&client_name).copied()
+    }
+
     /// Handles a server-sent global_remove event.
     ///
     /// This function is similar to [`GlobalMapper::try_forward_global_remove`] but
@@ -212,6 +221,7 @@ impl GlobalMapper {
     ) -> (u32, Result<(), ObjectError>) {
         let name = self.client_to_server.len() as u32;
         self.client_to_server.push(None);
+        self.client_globals.insert(name, (interface, version));
         let res = registry.global(name, interface, version);
         (name, res)
     }
@@ -227,6 +237,10 @@ impl GlobalMapper {
         registry: &impl RegistryApi,
         name: u32,
     ) -> Result<(), ObjectError> {
+        self.client_globals.remove(&name);
+        if let Some(entry) = self.client_to_server.get_mut(name as usize) {
+            *entry = None;
+        }
         registry.global_remove(name)
     }
 
@@ -252,6 +266,8 @@ impl GlobalMapper {
         let client_name = self.client_to_server.len() as u32;
         self.client_to_server.push(Some(server_name));
         self.server_to_client.insert(server_name, Some(client_name));
+        self.client_globals
+            .insert(client_name, (interface, version));
         registry.global(client_name, interface, version)
     }
 
@@ -275,6 +291,10 @@ impl GlobalMapper {
         let Some(client_name) = client_name else {
             return Ok(());
         };
+        self.client_globals.remove(&client_name);
+        if let Some(entry) = self.client_to_server.get_mut(client_name as usize) {
+            *entry = None;
+        }
         registry.global_remove(client_name)
     }
 
