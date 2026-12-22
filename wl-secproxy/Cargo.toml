@@ -14,7 +14,7 @@ env_logger = "0.11.9"
 log = "0.4.29"
 memmap2 = "0.9.10"
 rustix = { version = "1.1", features = ["fs"] }
-wl-proxy = { version = "0.1.5", default-features = false, features = [
+wl-proxy = { path = "wl-proxy", default-features = false, features = [
     "logging",
     "protocol-cursor_shape_v1",
     "protocol-fractional_scale_v1",

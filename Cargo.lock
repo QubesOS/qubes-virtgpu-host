@@ -1127,8 +1127,6 @@ dependencies = [
 [[package]]
 name = "wl-proxy"
 version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "584de8edba9ab0affddd66eb881039aca4c17b52ba7a452a21fa66627dda6b99"
 dependencies = [
  "debug-fn",
  "error_reporter",

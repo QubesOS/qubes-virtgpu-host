@@ -6,6 +6,7 @@ members = [
     "rutabaga-gfx",
     "rutabaga-gfx/magma-gpu",
     "wl-secproxy",
+    "wl-secproxy/wl-proxy",
 ]
 
 [workspace.dependencies]
