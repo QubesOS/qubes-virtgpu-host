@@ -9,7 +9,6 @@ use {
         utils::env::WAYLAND_DISPLAY,
     },
     error_reporter::Report,
-    parking_lot::Mutex,
     run_on_drop::on_drop,
     std::{
         collections::HashMap,
@@ -17,7 +16,10 @@ use {
         os::unix::prelude::ExitStatusExt,
         process::{Command, exit},
         rc::Rc,
-        sync::atomic::{AtomicUsize, Ordering::Relaxed},
+        sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering::Relaxed},
+        },
         thread,
     },
     thiserror::Error,
@@ -75,7 +77,7 @@ impl SimpleProxy {
         let destructors = Mutex::new(Some(HashMap::new()));
         let destructors = &destructors;
         let err = thread::scope(|s| {
-            let _stop_all_proxies = on_drop(|| *destructors.lock() = None);
+            let _stop_all_proxies = on_drop(|| *destructors.lock().unwrap() = None);
             loop {
                 let socket = match self.acceptor.accept() {
                     Ok(s) => s.expect("blocking acceptor returned None"),
@@ -96,7 +98,7 @@ impl SimpleProxy {
                             }
                         };
                         match state.create_remote_destructor() {
-                            Ok(d) => match &mut *destructors.lock() {
+                            Ok(d) => match &mut *destructors.lock().unwrap() {
                                 Some(des) => {
                                     des.insert(id, d);
                                 }
@@ -111,7 +113,7 @@ impl SimpleProxy {
                             }
                         }
                         let _remove_destructor = on_drop(|| {
-                            if let Some(des) = &mut *destructors.lock() {
+                            if let Some(des) = &mut *destructors.lock().unwrap() {
                                 des.remove(&id);
                             }
                         });
