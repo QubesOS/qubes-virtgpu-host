@@ -1,19 +1,11 @@
 pub mod wayland;
-#[cfg(feature = "protocol-cursor_shape_v1")]
 pub mod cursor_shape_v1;
-#[cfg(feature = "protocol-fractional_scale_v1")]
 pub mod fractional_scale_v1;
-#[cfg(feature = "protocol-linux_dmabuf_v1")]
 pub mod linux_dmabuf_v1;
-#[cfg(feature = "protocol-security_context_v1")]
 pub mod security_context_v1;
-#[cfg(feature = "protocol-tablet_v2")]
 pub mod tablet_v2;
-#[cfg(feature = "protocol-viewporter")]
 pub mod viewporter;
-#[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
 pub mod xdg_decoration_unstable_v1;
-#[cfg(feature = "protocol-xdg_shell")]
 pub mod xdg_shell;
 
 #[allow(unused_imports)]
@@ -69,121 +61,63 @@ mod all_types {
     pub(super) use super::wayland::wl_surface::WlSurface;
     pub(super) use super::wayland::wl_surface::WlSurfaceError;
     pub(super) use super::wayland::wl_touch::WlTouch;
-    #[cfg(feature = "protocol-cursor_shape_v1")]
     pub(super) use super::cursor_shape_v1::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
-    #[cfg(feature = "protocol-cursor_shape_v1")]
     pub(super) use super::cursor_shape_v1::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1Shape;
-    #[cfg(feature = "protocol-cursor_shape_v1")]
     pub(super) use super::cursor_shape_v1::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1Error;
-    #[cfg(feature = "protocol-cursor_shape_v1")]
     pub(super) use super::cursor_shape_v1::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
-    #[cfg(feature = "protocol-fractional_scale_v1")]
     pub(super) use super::fractional_scale_v1::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
-    #[cfg(feature = "protocol-fractional_scale_v1")]
     pub(super) use super::fractional_scale_v1::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1Error;
-    #[cfg(feature = "protocol-fractional_scale_v1")]
     pub(super) use super::fractional_scale_v1::wp_fractional_scale_v1::WpFractionalScaleV1;
-    #[cfg(feature = "protocol-linux_dmabuf_v1")]
     pub(super) use super::linux_dmabuf_v1::zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1;
-    #[cfg(feature = "protocol-linux_dmabuf_v1")]
     pub(super) use super::linux_dmabuf_v1::zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1Error;
-    #[cfg(feature = "protocol-linux_dmabuf_v1")]
     pub(super) use super::linux_dmabuf_v1::zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1Flags;
-    #[cfg(feature = "protocol-linux_dmabuf_v1")]
     pub(super) use super::linux_dmabuf_v1::zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1;
-    #[cfg(feature = "protocol-linux_dmabuf_v1")]
     pub(super) use super::linux_dmabuf_v1::zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1TrancheFlags;
-    #[cfg(feature = "protocol-linux_dmabuf_v1")]
     pub(super) use super::linux_dmabuf_v1::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1;
-    #[cfg(feature = "protocol-security_context_v1")]
     pub(super) use super::security_context_v1::wp_security_context_manager_v1::WpSecurityContextManagerV1;
-    #[cfg(feature = "protocol-security_context_v1")]
     pub(super) use super::security_context_v1::wp_security_context_manager_v1::WpSecurityContextManagerV1Error;
-    #[cfg(feature = "protocol-security_context_v1")]
     pub(super) use super::security_context_v1::wp_security_context_v1::WpSecurityContextV1;
-    #[cfg(feature = "protocol-security_context_v1")]
     pub(super) use super::security_context_v1::wp_security_context_v1::WpSecurityContextV1Error;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_manager_v2::ZwpTabletManagerV2;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_pad_dial_v2::ZwpTabletPadDialV2;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_pad_group_v2::ZwpTabletPadGroupV2;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_pad_ring_v2::ZwpTabletPadRingV2;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_pad_ring_v2::ZwpTabletPadRingV2Source;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_pad_strip_v2::ZwpTabletPadStripV2;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_pad_strip_v2::ZwpTabletPadStripV2Source;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_pad_v2::ZwpTabletPadV2;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_pad_v2::ZwpTabletPadV2ButtonState;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_seat_v2::ZwpTabletSeatV2;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_tool_v2::ZwpTabletToolV2;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_tool_v2::ZwpTabletToolV2Type;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_tool_v2::ZwpTabletToolV2Capability;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_tool_v2::ZwpTabletToolV2ButtonState;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_tool_v2::ZwpTabletToolV2Error;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_v2::ZwpTabletV2;
-    #[cfg(feature = "protocol-tablet_v2")]
     pub(super) use super::tablet_v2::zwp_tablet_v2::ZwpTabletV2Bustype;
-    #[cfg(feature = "protocol-viewporter")]
     pub(super) use super::viewporter::wp_viewport::WpViewport;
-    #[cfg(feature = "protocol-viewporter")]
     pub(super) use super::viewporter::wp_viewport::WpViewportError;
-    #[cfg(feature = "protocol-viewporter")]
     pub(super) use super::viewporter::wp_viewporter::WpViewporter;
-    #[cfg(feature = "protocol-viewporter")]
     pub(super) use super::viewporter::wp_viewporter::WpViewporterError;
-    #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
     pub(super) use super::xdg_decoration_unstable_v1::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1;
-    #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
     pub(super) use super::xdg_decoration_unstable_v1::zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1;
-    #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
     pub(super) use super::xdg_decoration_unstable_v1::zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1Error;
-    #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
     pub(super) use super::xdg_decoration_unstable_v1::zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1Mode;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_popup::XdgPopup;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_popup::XdgPopupError;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_positioner::XdgPositioner;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_positioner::XdgPositionerError;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_positioner::XdgPositionerAnchor;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_positioner::XdgPositionerGravity;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_positioner::XdgPositionerConstraintAdjustment;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_surface::XdgSurface;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_surface::XdgSurfaceError;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_toplevel::XdgToplevel;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_toplevel::XdgToplevelError;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_toplevel::XdgToplevelResizeEdge;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_toplevel::XdgToplevelState;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_toplevel::XdgToplevelWmCapabilities;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_wm_base::XdgWmBase;
-    #[cfg(feature = "protocol-xdg_shell")]
     pub(super) use super::xdg_shell::xdg_wm_base::XdgWmBaseError;
 
     use crate::protocol_helpers::prelude::*;
@@ -392,189 +326,162 @@ mod all_types {
                     }
                     Ok(WlTouch::new(state, version))
                 }
-                #[cfg(feature = "protocol-cursor_shape_v1")]
                 Self::WpCursorShapeDeviceV1 => {
                     if version > WpCursorShapeDeviceV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(WpCursorShapeDeviceV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-cursor_shape_v1")]
                 Self::WpCursorShapeManagerV1 => {
                     if version > WpCursorShapeManagerV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(WpCursorShapeManagerV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-fractional_scale_v1")]
                 Self::WpFractionalScaleManagerV1 => {
                     if version > WpFractionalScaleManagerV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(WpFractionalScaleManagerV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-fractional_scale_v1")]
                 Self::WpFractionalScaleV1 => {
                     if version > WpFractionalScaleV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(WpFractionalScaleV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-linux_dmabuf_v1")]
                 Self::ZwpLinuxBufferParamsV1 => {
                     if version > ZwpLinuxBufferParamsV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpLinuxBufferParamsV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-linux_dmabuf_v1")]
                 Self::ZwpLinuxDmabufFeedbackV1 => {
                     if version > ZwpLinuxDmabufFeedbackV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpLinuxDmabufFeedbackV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-linux_dmabuf_v1")]
                 Self::ZwpLinuxDmabufV1 => {
                     if version > ZwpLinuxDmabufV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpLinuxDmabufV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-security_context_v1")]
                 Self::WpSecurityContextManagerV1 => {
                     if version > WpSecurityContextManagerV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(WpSecurityContextManagerV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-security_context_v1")]
                 Self::WpSecurityContextV1 => {
                     if version > WpSecurityContextV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(WpSecurityContextV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-tablet_v2")]
                 Self::ZwpTabletManagerV2 => {
                     if version > ZwpTabletManagerV2::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpTabletManagerV2::new(state, version))
                 }
-                #[cfg(feature = "protocol-tablet_v2")]
                 Self::ZwpTabletPadDialV2 => {
                     if version > ZwpTabletPadDialV2::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpTabletPadDialV2::new(state, version))
                 }
-                #[cfg(feature = "protocol-tablet_v2")]
                 Self::ZwpTabletPadGroupV2 => {
                     if version > ZwpTabletPadGroupV2::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpTabletPadGroupV2::new(state, version))
                 }
-                #[cfg(feature = "protocol-tablet_v2")]
                 Self::ZwpTabletPadRingV2 => {
                     if version > ZwpTabletPadRingV2::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpTabletPadRingV2::new(state, version))
                 }
-                #[cfg(feature = "protocol-tablet_v2")]
                 Self::ZwpTabletPadStripV2 => {
                     if version > ZwpTabletPadStripV2::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpTabletPadStripV2::new(state, version))
                 }
-                #[cfg(feature = "protocol-tablet_v2")]
                 Self::ZwpTabletPadV2 => {
                     if version > ZwpTabletPadV2::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpTabletPadV2::new(state, version))
                 }
-                #[cfg(feature = "protocol-tablet_v2")]
                 Self::ZwpTabletSeatV2 => {
                     if version > ZwpTabletSeatV2::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpTabletSeatV2::new(state, version))
                 }
-                #[cfg(feature = "protocol-tablet_v2")]
                 Self::ZwpTabletToolV2 => {
                     if version > ZwpTabletToolV2::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpTabletToolV2::new(state, version))
                 }
-                #[cfg(feature = "protocol-tablet_v2")]
                 Self::ZwpTabletV2 => {
                     if version > ZwpTabletV2::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZwpTabletV2::new(state, version))
                 }
-                #[cfg(feature = "protocol-viewporter")]
                 Self::WpViewport => {
                     if version > WpViewport::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(WpViewport::new(state, version))
                 }
-                #[cfg(feature = "protocol-viewporter")]
                 Self::WpViewporter => {
                     if version > WpViewporter::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(WpViewporter::new(state, version))
                 }
-                #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
                 Self::ZxdgDecorationManagerV1 => {
                     if version > ZxdgDecorationManagerV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZxdgDecorationManagerV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
                 Self::ZxdgToplevelDecorationV1 => {
                     if version > ZxdgToplevelDecorationV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(ZxdgToplevelDecorationV1::new(state, version))
                 }
-                #[cfg(feature = "protocol-xdg_shell")]
                 Self::XdgPopup => {
                     if version > XdgPopup::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(XdgPopup::new(state, version))
                 }
-                #[cfg(feature = "protocol-xdg_shell")]
                 Self::XdgPositioner => {
                     if version > XdgPositioner::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(XdgPositioner::new(state, version))
                 }
-                #[cfg(feature = "protocol-xdg_shell")]
                 Self::XdgSurface => {
                     if version > XdgSurface::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(XdgSurface::new(state, version))
                 }
-                #[cfg(feature = "protocol-xdg_shell")]
                 Self::XdgToplevel => {
                     if version > XdgToplevel::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(XdgToplevel::new(state, version))
                 }
-                #[cfg(feature = "protocol-xdg_shell")]
                 Self::XdgWmBase => {
                     if version > XdgWmBase::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
@@ -636,85 +543,58 @@ pub enum ObjectInterface {
     /// wl_touch
     WlTouch,
     /// wp_cursor_shape_device_v1
-    #[cfg(feature = "protocol-cursor_shape_v1")]
     WpCursorShapeDeviceV1,
     /// wp_cursor_shape_manager_v1
-    #[cfg(feature = "protocol-cursor_shape_v1")]
     WpCursorShapeManagerV1,
     /// wp_fractional_scale_manager_v1
-    #[cfg(feature = "protocol-fractional_scale_v1")]
     WpFractionalScaleManagerV1,
     /// wp_fractional_scale_v1
-    #[cfg(feature = "protocol-fractional_scale_v1")]
     WpFractionalScaleV1,
     /// zwp_linux_buffer_params_v1
-    #[cfg(feature = "protocol-linux_dmabuf_v1")]
     ZwpLinuxBufferParamsV1,
     /// zwp_linux_dmabuf_feedback_v1
-    #[cfg(feature = "protocol-linux_dmabuf_v1")]
     ZwpLinuxDmabufFeedbackV1,
     /// zwp_linux_dmabuf_v1
-    #[cfg(feature = "protocol-linux_dmabuf_v1")]
     ZwpLinuxDmabufV1,
     /// wp_security_context_manager_v1
-    #[cfg(feature = "protocol-security_context_v1")]
     WpSecurityContextManagerV1,
     /// wp_security_context_v1
-    #[cfg(feature = "protocol-security_context_v1")]
     WpSecurityContextV1,
     /// zwp_tablet_manager_v2
-    #[cfg(feature = "protocol-tablet_v2")]
     ZwpTabletManagerV2,
     /// zwp_tablet_pad_dial_v2
-    #[cfg(feature = "protocol-tablet_v2")]
     ZwpTabletPadDialV2,
     /// zwp_tablet_pad_group_v2
-    #[cfg(feature = "protocol-tablet_v2")]
     ZwpTabletPadGroupV2,
     /// zwp_tablet_pad_ring_v2
-    #[cfg(feature = "protocol-tablet_v2")]
     ZwpTabletPadRingV2,
     /// zwp_tablet_pad_strip_v2
-    #[cfg(feature = "protocol-tablet_v2")]
     ZwpTabletPadStripV2,
     /// zwp_tablet_pad_v2
-    #[cfg(feature = "protocol-tablet_v2")]
     ZwpTabletPadV2,
     /// zwp_tablet_seat_v2
-    #[cfg(feature = "protocol-tablet_v2")]
     ZwpTabletSeatV2,
     /// zwp_tablet_tool_v2
-    #[cfg(feature = "protocol-tablet_v2")]
     ZwpTabletToolV2,
     /// zwp_tablet_v2
-    #[cfg(feature = "protocol-tablet_v2")]
     ZwpTabletV2,
     /// wp_viewport
-    #[cfg(feature = "protocol-viewporter")]
     WpViewport,
     /// wp_viewporter
-    #[cfg(feature = "protocol-viewporter")]
     WpViewporter,
     /// zxdg_decoration_manager_v1
-    #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
     ZxdgDecorationManagerV1,
     /// zxdg_toplevel_decoration_v1
-    #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
     ZxdgToplevelDecorationV1,
     /// xdg_popup
-    #[cfg(feature = "protocol-xdg_shell")]
     XdgPopup,
     /// xdg_positioner
-    #[cfg(feature = "protocol-xdg_shell")]
     XdgPositioner,
     /// xdg_surface
-    #[cfg(feature = "protocol-xdg_shell")]
     XdgSurface,
     /// xdg_toplevel
-    #[cfg(feature = "protocol-xdg_shell")]
     XdgToplevel,
     /// xdg_wm_base
-    #[cfg(feature = "protocol-xdg_shell")]
     XdgWmBase,
 }
 
@@ -744,59 +624,32 @@ impl ObjectInterface {
             Self::WlSubsurface => "wl_subsurface",
             Self::WlSurface => "wl_surface",
             Self::WlTouch => "wl_touch",
-            #[cfg(feature = "protocol-cursor_shape_v1")]
             Self::WpCursorShapeDeviceV1 => "wp_cursor_shape_device_v1",
-            #[cfg(feature = "protocol-cursor_shape_v1")]
             Self::WpCursorShapeManagerV1 => "wp_cursor_shape_manager_v1",
-            #[cfg(feature = "protocol-fractional_scale_v1")]
             Self::WpFractionalScaleManagerV1 => "wp_fractional_scale_manager_v1",
-            #[cfg(feature = "protocol-fractional_scale_v1")]
             Self::WpFractionalScaleV1 => "wp_fractional_scale_v1",
-            #[cfg(feature = "protocol-linux_dmabuf_v1")]
             Self::ZwpLinuxBufferParamsV1 => "zwp_linux_buffer_params_v1",
-            #[cfg(feature = "protocol-linux_dmabuf_v1")]
             Self::ZwpLinuxDmabufFeedbackV1 => "zwp_linux_dmabuf_feedback_v1",
-            #[cfg(feature = "protocol-linux_dmabuf_v1")]
             Self::ZwpLinuxDmabufV1 => "zwp_linux_dmabuf_v1",
-            #[cfg(feature = "protocol-security_context_v1")]
             Self::WpSecurityContextManagerV1 => "wp_security_context_manager_v1",
-            #[cfg(feature = "protocol-security_context_v1")]
             Self::WpSecurityContextV1 => "wp_security_context_v1",
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletManagerV2 => "zwp_tablet_manager_v2",
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletPadDialV2 => "zwp_tablet_pad_dial_v2",
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletPadGroupV2 => "zwp_tablet_pad_group_v2",
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletPadRingV2 => "zwp_tablet_pad_ring_v2",
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletPadStripV2 => "zwp_tablet_pad_strip_v2",
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletPadV2 => "zwp_tablet_pad_v2",
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletSeatV2 => "zwp_tablet_seat_v2",
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletToolV2 => "zwp_tablet_tool_v2",
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletV2 => "zwp_tablet_v2",
-            #[cfg(feature = "protocol-viewporter")]
             Self::WpViewport => "wp_viewport",
-            #[cfg(feature = "protocol-viewporter")]
             Self::WpViewporter => "wp_viewporter",
-            #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
             Self::ZxdgDecorationManagerV1 => "zxdg_decoration_manager_v1",
-            #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
             Self::ZxdgToplevelDecorationV1 => "zxdg_toplevel_decoration_v1",
-            #[cfg(feature = "protocol-xdg_shell")]
             Self::XdgPopup => "xdg_popup",
-            #[cfg(feature = "protocol-xdg_shell")]
             Self::XdgPositioner => "xdg_positioner",
-            #[cfg(feature = "protocol-xdg_shell")]
             Self::XdgSurface => "xdg_surface",
-            #[cfg(feature = "protocol-xdg_shell")]
             Self::XdgToplevel => "xdg_toplevel",
-            #[cfg(feature = "protocol-xdg_shell")]
             Self::XdgWmBase => "xdg_wm_base",
         }
     }
@@ -826,59 +679,32 @@ impl ObjectInterface {
             Self::WlSubsurface => 1,
             Self::WlSurface => 7,
             Self::WlTouch => 11,
-            #[cfg(feature = "protocol-cursor_shape_v1")]
             Self::WpCursorShapeDeviceV1 => 2,
-            #[cfg(feature = "protocol-cursor_shape_v1")]
             Self::WpCursorShapeManagerV1 => 2,
-            #[cfg(feature = "protocol-fractional_scale_v1")]
             Self::WpFractionalScaleManagerV1 => 1,
-            #[cfg(feature = "protocol-fractional_scale_v1")]
             Self::WpFractionalScaleV1 => 1,
-            #[cfg(feature = "protocol-linux_dmabuf_v1")]
             Self::ZwpLinuxBufferParamsV1 => 6,
-            #[cfg(feature = "protocol-linux_dmabuf_v1")]
             Self::ZwpLinuxDmabufFeedbackV1 => 6,
-            #[cfg(feature = "protocol-linux_dmabuf_v1")]
             Self::ZwpLinuxDmabufV1 => 6,
-            #[cfg(feature = "protocol-security_context_v1")]
             Self::WpSecurityContextManagerV1 => 1,
-            #[cfg(feature = "protocol-security_context_v1")]
             Self::WpSecurityContextV1 => 1,
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletManagerV2 => 2,
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletPadDialV2 => 2,
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletPadGroupV2 => 2,
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletPadRingV2 => 2,
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletPadStripV2 => 2,
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletPadV2 => 2,
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletSeatV2 => 2,
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletToolV2 => 2,
-            #[cfg(feature = "protocol-tablet_v2")]
             Self::ZwpTabletV2 => 2,
-            #[cfg(feature = "protocol-viewporter")]
             Self::WpViewport => 1,
-            #[cfg(feature = "protocol-viewporter")]
             Self::WpViewporter => 1,
-            #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
             Self::ZxdgDecorationManagerV1 => 2,
-            #[cfg(feature = "protocol-xdg_decoration_unstable_v1")]
             Self::ZxdgToplevelDecorationV1 => 2,
-            #[cfg(feature = "protocol-xdg_shell")]
             Self::XdgPopup => 7,
-            #[cfg(feature = "protocol-xdg_shell")]
             Self::XdgPositioner => 7,
-            #[cfg(feature = "protocol-xdg_shell")]
             Self::XdgSurface => 7,
-            #[cfg(feature = "protocol-xdg_shell")]
             Self::XdgToplevel => 7,
-            #[cfg(feature = "protocol-xdg_shell")]
             Self::XdgWmBase => 7,
         }
     }
