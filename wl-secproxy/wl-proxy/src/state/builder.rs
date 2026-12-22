@@ -187,10 +187,7 @@ impl StateBuilder {
             #[cfg(feature = "logging")]
             log_prefix,
             #[cfg(feature = "logging")]
-            log_writer: RefCell::new(std::io::BufWriter::with_capacity(
-                1024,
-                std::io::stderr(),
-            )),
+            log_writer: RefCell::new(std::io::BufWriter::with_capacity(1024, std::io::stderr())),
             global_lock_held: Default::default(),
             object_stash: Default::default(),
             forward_to_client: Cell::new(true),
@@ -202,10 +199,12 @@ impl StateBuilder {
         });
         if let Some(server) = &state.server {
             state.change_interest(server, |i| i | poll::READABLE);
-            state
-                .poller
-                .register(server.id, server.socket.as_fd())
-                .map_err(StateErrorKind::PollError)?;
+            if let Some(fd) = server.transport.fd() {
+                state
+                    .poller
+                    .register(server.id, fd)
+                    .map_err(StateErrorKind::PollError)?;
+            }
             let display = WlDisplay::new(&state, 1);
             display
                 .core()

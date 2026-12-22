@@ -8,7 +8,6 @@ use {
     std::{cell::Cell, rc::Rc},
 };
 
-
 /// A client connected to the proxy.
 ///
 /// Clients are usually created by having them connect to an

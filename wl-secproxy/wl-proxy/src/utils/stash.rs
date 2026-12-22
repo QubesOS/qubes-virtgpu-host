@@ -4,7 +4,6 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-
 pub(crate) struct Stash<T> {
     elements: Cell<Vec<T>>,
 }

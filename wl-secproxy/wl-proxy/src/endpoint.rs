@@ -4,7 +4,7 @@ use {
         object::{Object, ObjectError},
         protocols::ObjectInterface,
         state::HandlerLock,
-        trans::{self, FlushResult, InputBuffer, OutputSwapchain, TransError},
+        trans::{self, FlushResult, InputBuffer, OutputSwapchain, TransError, Transport},
         utils::free_list::FreeList,
     },
     std::{
@@ -12,16 +12,48 @@ use {
         collections::{HashMap, VecDeque},
         error::Error,
         fmt::{Display, Formatter},
-        os::fd::{AsFd, OwnedFd},
+        os::fd::{BorrowedFd, OwnedFd},
         rc::Rc,
     },
     thiserror::Error,
 };
 
+pub(crate) enum EndpointTransport {
+    Socket(trans::SocketTransport),
+    Virtual(trans::VirtualTransport),
+}
+
+impl EndpointTransport {
+    pub(crate) fn fd(&self) -> Option<BorrowedFd<'_>> {
+        match self {
+            Self::Socket(t) => t.fd(),
+            Self::Virtual(t) => t.fd(),
+        }
+    }
+
+    fn next_message<'a>(
+        &self,
+        may_read: &mut bool,
+        buffer: &'a mut InputBuffer,
+        fds: &mut VecDeque<Rc<OwnedFd>>,
+    ) -> Result<Option<&'a [u32]>, TransError> {
+        match self {
+            Self::Socket(t) => trans::read_message(t, may_read, buffer, fds),
+            Self::Virtual(t) => trans::read_message(t, may_read, buffer, fds),
+        }
+    }
+
+    fn flush(&self, outgoing: &mut OutputSwapchain) -> Result<FlushResult, TransError> {
+        match self {
+            Self::Socket(t) => t.flush(outgoing),
+            Self::Virtual(t) => t.flush(outgoing),
+        }
+    }
+}
 
 pub(crate) struct Endpoint {
     pub(crate) id: u64,
-    pub(crate) socket: Rc<OwnedFd>,
+    pub(crate) transport: EndpointTransport,
     pub(crate) outgoing: RefCell<OutputSwapchain>,
     pub(crate) flush_queued: Cell<bool>,
     pub(crate) unregistered: Cell<bool>,
@@ -93,9 +125,22 @@ impl Error for MessageError {
 
 impl Endpoint {
     pub(crate) fn new(id: u64, socket: &Rc<OwnedFd>) -> Rc<Self> {
+        Self::with_transport(
+            id,
+            EndpointTransport::Socket(trans::SocketTransport {
+                socket: socket.clone(),
+            }),
+        )
+    }
+
+    pub(crate) fn new_virtual(id: u64) -> Rc<Self> {
+        Self::with_transport(id, EndpointTransport::Virtual(trans::VirtualTransport))
+    }
+
+    fn with_transport(id: u64, transport: EndpointTransport) -> Rc<Self> {
         Rc::new(Endpoint {
             id,
-            socket: socket.clone(),
+            transport,
             outgoing: Default::default(),
             flush_queued: Default::default(),
             unregistered: Default::default(),
@@ -116,10 +161,19 @@ impl Endpoint {
     }
 
     pub(crate) fn flush(&self) -> Result<FlushResult, EndpointError> {
-        self.outgoing
-            .borrow_mut()
-            .flush(self.socket.as_fd())
+        self.transport
+            .flush(&mut self.outgoing.borrow_mut())
             .map_err(EndpointError::Flush)
+    }
+
+    pub(crate) fn feed_data(&self, data: &[u8], fds: Vec<OwnedFd>) -> Result<(), EndpointError> {
+        let incoming = &mut *self.incoming.borrow_mut();
+        trans::feed_input(&mut incoming.buffer, &mut incoming.fds, data, fds)
+            .map_err(EndpointError::Read)
+    }
+
+    pub(crate) fn drain_output(&self, max_bytes: usize) -> (Vec<u8>, Vec<(usize, Vec<OwnedFd>)>) {
+        self.outgoing.borrow_mut().drain_output(max_bytes)
     }
 
     pub(crate) fn read_messages(
@@ -130,7 +184,7 @@ impl Endpoint {
         let incoming = &mut *self.incoming.borrow_mut();
         let buffer = &mut *incoming.buffer;
         let fds = &mut incoming.fds;
-        let mut may_read_from_socket = true;
+        let mut may_read = true;
         loop {
             if self.suspended.get() {
                 break;
@@ -140,12 +194,7 @@ impl Endpoint {
             {
                 return Ok(());
             }
-            let msg = trans::read_message(
-                self.socket.as_fd(),
-                &mut may_read_from_socket,
-                buffer,
-                fds,
-            );
+            let msg = self.transport.next_message(&mut may_read, buffer, fds);
             let Some(msg) = msg.map_err(EndpointError::Read)? else {
                 break;
             };

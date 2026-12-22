@@ -24,8 +24,7 @@ impl SimpleBufferPool {
         height: i32,
     ) -> Result<SimpleBufferPool, ProxyError> {
         let size = width * height * 4;
-        let fd: OwnedFd =
-            rustix::fs::memfd_create(c"wl-secproxy", MemfdFlags::ALLOW_SEALING)?;
+        let fd: OwnedFd = rustix::fs::memfd_create(c"wl-secproxy", MemfdFlags::ALLOW_SEALING)?;
         rustix::fs::fcntl_add_seals(&fd, SealFlags::SHRINK)?;
         rustix::fs::ftruncate(&fd, size as u64)?;
         let fd = Rc::new(fd);

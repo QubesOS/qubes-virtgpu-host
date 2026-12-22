@@ -1,7 +1,7 @@
 use std::process::Command;
 
-use wl_secproxy::{BgColor, SecProxyConfig, run_standalone};
 use wl_proxy::simple::SimpleCommandExt;
+use wl_secproxy::{BgColor, SecProxyConfig, run_standalone};
 
 fn print_usage() {
     eprintln!(
@@ -28,9 +28,7 @@ fn parse_args() -> Result<(SecProxyConfig, Vec<String>), String> {
                 std::process::exit(0);
             }
             "--background" => {
-                let val = args
-                    .next()
-                    .ok_or("--background requires a value")?;
+                let val = args.next().ok_or("--background requires a value")?;
                 config.background = BgColor::from_hex(&val).map_err(|e| e.to_string())?;
             }
             "--thickness" => {

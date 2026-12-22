@@ -15,7 +15,6 @@ use {
     thiserror::Error,
 };
 
-
 pub(crate) struct HandlerHolder<T: ?Sized> {
     handler: RefCell<Option<Box<T>>>,
     needs_update: Cell<bool>,

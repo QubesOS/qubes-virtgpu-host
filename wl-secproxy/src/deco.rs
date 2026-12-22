@@ -284,11 +284,7 @@ impl Deco {
         // and properly aligned for u32 access.
         let (pre, pix, post) = unsafe { map.align_to_mut::<u32>() };
         assert!(pre.is_empty() && post.is_empty());
-        let bg_argb = self
-            .globals
-            .config
-            .background
-            .to_argb8888(params.is_active);
+        let bg_argb = self.globals.config.background.to_argb8888(params.is_active);
         for y in 0..height {
             for x in 0..width {
                 pix[(y * width + x) as usize] = bg_argb;

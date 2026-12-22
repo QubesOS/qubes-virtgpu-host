@@ -9,7 +9,6 @@ use {
     std::{collections::HashMap, rc::Rc},
 };
 
-
 /// A filter for globals advertised via wl_registry.
 ///
 /// This type allows filtering globals sent by the server and advertising synthetic

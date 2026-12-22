@@ -20,7 +20,6 @@ use {
     thiserror::Error,
 };
 
-
 pub(crate) trait ObjectPrivate: Any {
     fn new(state: &Rc<State>, version: u32) -> Rc<Self>
     where

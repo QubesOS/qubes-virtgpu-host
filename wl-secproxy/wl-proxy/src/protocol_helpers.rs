@@ -36,8 +36,8 @@ pub(crate) mod prelude {
 
 #[cfg(feature = "logging")]
 mod logging {
-    pub use std::os::fd::AsRawFd;
     use std::fmt::{Display, Formatter, Result as FmtResult};
+    pub use std::os::fd::AsRawFd;
 
     struct DebugArray<'a> {
         array: &'a [u8],

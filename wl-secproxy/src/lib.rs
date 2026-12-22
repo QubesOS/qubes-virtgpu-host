@@ -189,9 +189,7 @@ impl SecProxy {
     /// The `server_fd` should be a connected `SOCK_STREAM` unix socket to the host
     /// compositor's Wayland display.
     pub fn new(config: SecProxyConfig, server_fd: &Rc<OwnedFd>) -> Result<Self, ProxyError> {
-        let state = State::builder()
-            .with_server_fd(server_fd)
-            .build()?;
+        let state = State::builder().with_server_fd(server_fd).build()?;
         Ok(Self { state, config })
     }
 
@@ -205,6 +203,22 @@ impl SecProxy {
             .display()
             .set_handler(globals::ClientWlDisplay::new(self.config));
         Ok(client)
+    }
+
+    /// Adds a virtual client connection with no underlying socket.
+    ///
+    /// Data is exchanged via [`VirtualClient::recvmsg`] and [`VirtualClient::sendmsg`]
+    /// instead of a kernel socket. The returned [`VirtualClient`]'s display handler is
+    /// set up automatically.
+    pub fn add_virtual_client(&self) -> Result<VirtualClient, ProxyError> {
+        let client = self.state.add_virtual_client()?;
+        client
+            .display()
+            .set_handler(globals::ClientWlDisplay::new(self.config));
+        Ok(VirtualClient {
+            state: self.state.clone(),
+            client,
+        })
     }
 
     /// Returns a file descriptor that can be polled (e.g. with epoll) to know when
@@ -237,6 +251,42 @@ impl SecProxy {
     }
 }
 
+/// A virtual client connection to the proxy with no underlying socket.
+///
+/// This is used for in-process integration where the "client" is an untrusted
+/// guest VM communicating over a virtio-gpu cross-domain channel instead of a
+/// kernel socket. Data is fed in via [`VirtualClient::recvmsg`] and extracted
+/// via [`VirtualClient::sendmsg`].
+///
+/// The type is `!Send` (it uses `Rc` internally); it must live on the same
+/// thread as the [`SecProxy`] that created it.
+pub struct VirtualClient {
+    state: Rc<State>,
+    client: Rc<Client>,
+}
+
+impl VirtualClient {
+    /// Receives wayland bytes + fds from the virtual client (guest → proxy).
+    ///
+    /// Parses and dispatches all complete messages synchronously. Outgoing
+    /// messages to the compositor are flushed before returning.
+    pub fn recvmsg(&self, data: &[u8], fds: Vec<OwnedFd>) -> Result<(), ProxyError> {
+        Ok(self.state.feed_client_data(&self.client, data, fds)?)
+    }
+
+    /// Sends pending wayland bytes + fds to the virtual client (proxy → guest).
+    ///
+    /// Returns `(bytes, fd_attachments)` where `fd_attachments` is a list of
+    /// `(byte_offset, fds)` pairs with SCM_RIGHTS semantics: the fds at each
+    /// offset are attached to the byte stream at that position.
+    ///
+    /// At most `max_bytes` of data is drained; the rest remains buffered for
+    /// the next call.
+    pub fn sendmsg(&self, max_bytes: usize) -> (Vec<u8>, Vec<(usize, Vec<OwnedFd>)>) {
+        self.state.drain_client_output(&self.client, max_bytes)
+    }
+}
+
 /// Runs the proxy as a standalone server accepting connections on a `wayland-N`
 /// socket in `XDG_RUNTIME_DIR`.
 ///
@@ -252,7 +302,9 @@ pub fn run_standalone(
     use wl_proxy::simple::SimpleProxy;
 
     let server = SimpleProxy::new().map_err(|e| {
-        ProxyError::Io(std::io::Error::other(format!("could not create acceptor: {e}")))
+        ProxyError::Io(std::io::Error::other(format!(
+            "could not create acceptor: {e}"
+        )))
     })?;
     on_ready(&server);
     let err = server.run(move || globals::ClientWlDisplay::new(config));

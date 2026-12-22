@@ -12,7 +12,6 @@ use {
     thiserror::Error,
 };
 
-
 /// A file-system acceptor for wayland connections.
 ///
 /// This represents a socket in the `XDG_RUNTIME_DIR` directory. Its name follows the
@@ -256,7 +255,10 @@ fn bind_socket(socket: &OwnedFd, xrd: &str, id: u32) -> Result<OwnedFd, Acceptor
         Ok(l) => l,
         Err(e) => return Err(AcceptorErrorType::OpenLockFile(e.into())),
     };
-    if let Err(e) = rustix::fs::flock(&lock_fd, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+    if let Err(e) = rustix::fs::flock(
+        &lock_fd,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    ) {
         return Err(AcceptorErrorType::LockLockFile(e.into()));
     }
     match rustix::fs::lstat(&path) {

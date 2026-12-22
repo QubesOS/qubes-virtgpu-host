@@ -2,6 +2,7 @@
 
 pub use crate::trans::DrainedOutput;
 use {
+    crate::utils::on_drop::OnDrop,
     crate::{
         acceptor::{Acceptor, AcceptorError},
         client::Client,
@@ -18,7 +19,6 @@ use {
         },
     },
     error_reporter::Report,
-    crate::utils::on_drop::OnDrop,
     std::{
         cell::{Cell, RefCell},
         collections::HashMap,
@@ -230,7 +230,9 @@ pub(crate) struct HandlerLock<'a> {
 impl State {
     pub(crate) fn remove_endpoint(&self, endpoint: &Endpoint) {
         self.pollables.borrow_mut().remove(&endpoint.id);
-        self.poller.unregister(endpoint.socket.as_fd());
+        if let Some(fd) = endpoint.transport.fd() {
+            self.poller.unregister(fd);
+        }
         endpoint.unregistered.set(true);
     }
 
@@ -538,9 +540,11 @@ impl State {
                 if endpoint.unregistered.get() {
                     continue;
                 }
-                self.poller
-                    .update_interests(endpoint.id, endpoint.socket.as_fd(), desired)
-                    .map_err(StateErrorKind::PollError)?;
+                if let Some(fd) = endpoint.transport.fd() {
+                    self.poller
+                        .update_interests(endpoint.id, fd, desired)
+                        .map_err(StateErrorKind::PollError)?;
+                }
                 endpoint.current_interest.set(desired);
             }
             self.has_interest_update_endpoints.set(false);
@@ -760,6 +764,75 @@ impl State {
         self.create_client(None, socket)
     }
 
+    /// Creates a new virtual client connection with no underlying socket.
+    ///
+    /// Data is fed into the client via [`State::feed_client_data`] and extracted via
+    /// [`State::drain_client_output`]. The client is not registered with the poller.
+    ///
+    /// The [`StateHandler::new_client`] callback will not be invoked.
+    pub fn add_virtual_client(self: &Rc<Self>) -> Result<Rc<Client>, StateError> {
+        self.check_destroyed()?;
+        let id = self.create_pollable_id();
+        let endpoint = Endpoint::new_virtual(id);
+        let client = Rc::new(Client {
+            state: self.clone(),
+            endpoint: endpoint.clone(),
+            display: self.display(),
+            destroyed: Cell::new(false),
+            handler: Default::default(),
+        });
+        client
+            .display
+            .core()
+            .set_client_id(&client, 1, client.display.clone())
+            .unwrap();
+        self.pollables.borrow_mut().insert(
+            id,
+            Pollable::Endpoint(EndpointWithClient {
+                endpoint,
+                client: Some(client.clone()),
+            }),
+        );
+        Ok(client)
+    }
+
+    /// Feeds data from a virtual client into the proxy and dispatches all complete
+    /// messages synchronously.
+    pub fn feed_client_data(
+        self: &Rc<Self>,
+        client: &Rc<Client>,
+        data: &[u8],
+        fds: Vec<OwnedFd>,
+    ) -> Result<(), StateError> {
+        self.check_destroyed()?;
+        client
+            .endpoint
+            .feed_data(data, fds)
+            .map_err(StateErrorKind::DispatchEvents)?;
+        let lock = self.acquire_handler_lock()?;
+        let destroy_on_error = OnDrop::new(|| self.destroy());
+        client
+            .endpoint
+            .read_messages(&lock, Some(client))
+            .map_err(StateErrorKind::DispatchEvents)?;
+        self.flush_locked(&lock)?;
+        destroy_on_error.forget();
+        Ok(())
+    }
+
+    /// Drains pending output for a virtual client, up to `max_bytes`.
+    ///
+    /// Returns `(bytes, fd_attachments)` where `fd_attachments` is a list of
+    /// `(byte_offset, fds)` pairs. Output exceeding `max_bytes` remains
+    /// buffered for the next call.
+    pub fn drain_client_output(
+        &self,
+        client: &Rc<Client>,
+        max_bytes: usize,
+    ) -> (Vec<u8>, Vec<(usize, Vec<OwnedFd>)>) {
+        client.endpoint.drain_output(max_bytes)
+    }
+
     /// Creates a new file-system acceptor and starts listening for connections.
     ///
     /// See [`Acceptor::new`] for the meaning of the `max_tries` parameter.
@@ -901,13 +974,15 @@ impl State {
                         c.destroyed.set(true);
                     }
                     objects.extend(ewc.endpoint.objects.borrow_mut().drain().map(|v| v.1));
-                    &ewc.endpoint.socket
+                    ewc.endpoint.transport.fd()
                 }
-                Pollable::Acceptor(a) => &a.socket,
-                Pollable::Destructor(fd, _) => fd,
-                Pollable::Unsuspend => &self.unsuspend_fd,
+                Pollable::Acceptor(a) => Some(a.socket.as_fd()),
+                Pollable::Destructor(fd, _) => Some(fd.as_fd()),
+                Pollable::Unsuspend => Some(self.unsuspend_fd.as_fd()),
             };
-            self.poller.unregister(fd.as_fd());
+            if let Some(fd) = fd {
+                self.poller.unregister(fd);
+            }
         }
         objects.clear();
         for object in self.all_objects.borrow().values() {

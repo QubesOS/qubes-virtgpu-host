@@ -10,7 +10,6 @@ use {
     thiserror::Error,
 };
 
-
 const WORD_SIZE: usize = size_of::<u32>();
 const MAX_MESSAGE_SIZE: usize = 4096;
 const MAX_MESSAGE_WORDS: usize = MAX_MESSAGE_SIZE / WORD_SIZE;
@@ -75,9 +74,61 @@ pub enum TransError {
     MessageNotAligned(usize),
 }
 
-pub(crate) fn read_message<'a>(
-    socket: BorrowedFd<'_>,
-    may_read_from_socket: &mut bool,
+pub(crate) trait Transport {
+    fn read_from(
+        &self,
+        buffer: &mut InputBuffer,
+        fds: &mut VecDeque<Rc<OwnedFd>>,
+    ) -> Result<(), TransError>;
+    fn flush(&self, outgoing: &mut OutputSwapchain) -> Result<FlushResult, TransError>;
+    fn fd(&self) -> Option<BorrowedFd<'_>>;
+}
+
+pub(crate) struct SocketTransport {
+    pub(crate) socket: Rc<OwnedFd>,
+}
+
+impl Transport for SocketTransport {
+    fn read_from(
+        &self,
+        buffer: &mut InputBuffer,
+        fds: &mut VecDeque<Rc<OwnedFd>>,
+    ) -> Result<(), TransError> {
+        read_from_socket(self.socket.as_fd(), buffer, fds)
+    }
+
+    fn flush(&self, outgoing: &mut OutputSwapchain) -> Result<FlushResult, TransError> {
+        outgoing.flush(self.socket.as_fd())
+    }
+
+    fn fd(&self) -> Option<BorrowedFd<'_>> {
+        Some(self.socket.as_fd())
+    }
+}
+
+pub(crate) struct VirtualTransport;
+
+impl Transport for VirtualTransport {
+    fn read_from(
+        &self,
+        _buffer: &mut InputBuffer,
+        _fds: &mut VecDeque<Rc<OwnedFd>>,
+    ) -> Result<(), TransError> {
+        Ok(())
+    }
+
+    fn flush(&self, _outgoing: &mut OutputSwapchain) -> Result<FlushResult, TransError> {
+        Ok(FlushResult::Done)
+    }
+
+    fn fd(&self) -> Option<BorrowedFd<'_>> {
+        None
+    }
+}
+
+pub(crate) fn read_message<'a, T: Transport>(
+    transport: &T,
+    may_read: &mut bool,
     buffer: &'a mut InputBuffer,
     fds: &mut VecDeque<Rc<OwnedFd>>,
 ) -> Result<Option<&'a [u32]>, TransError> {
@@ -89,8 +140,8 @@ pub(crate) fn read_message<'a>(
         buffer.valid_from_word = 0;
     }
     if buffer.valid_bytes < HEADER_SIZE {
-        if mem::take(may_read_from_socket) {
-            read_from_socket(socket, buffer, fds)?;
+        if mem::take(may_read) {
+            transport.read_from(buffer, fds)?;
         }
         if buffer.valid_bytes < HEADER_SIZE {
             return Ok(None);
@@ -114,8 +165,8 @@ pub(crate) fn read_message<'a>(
         buffer.valid_from_word = 0;
     };
     if size > buffer.valid_bytes {
-        if mem::take(may_read_from_socket) {
-            read_from_socket(socket, buffer, fds)?;
+        if mem::take(may_read) {
+            transport.read_from(buffer, fds)?;
         }
         if size > buffer.valid_bytes {
             return Ok(None);
@@ -128,13 +179,37 @@ pub(crate) fn read_message<'a>(
     Ok(Some(&buffer.buffer[start..end]))
 }
 
+pub(crate) fn feed_input(
+    buffer: &mut InputBuffer,
+    fds: &mut VecDeque<Rc<OwnedFd>>,
+    data: &[u8],
+    new_fds: Vec<OwnedFd>,
+) -> Result<(), TransError> {
+    if buffer.valid_from_word > 0 {
+        let start = buffer.valid_from_word * WORD_SIZE;
+        let buf = as_bytes_mut(&mut buffer.buffer);
+        buf.copy_within(start..start + buffer.valid_bytes, 0);
+        buffer.valid_from_word = 0;
+    }
+    if buffer.valid_bytes + data.len() > BUFFER_SIZE {
+        return Err(TransError::MessageTooLarge(data.len()));
+    }
+    let buf = as_bytes_mut(&mut buffer.buffer);
+    buf[buffer.valid_bytes..buffer.valid_bytes + data.len()].copy_from_slice(data);
+    buffer.valid_bytes += data.len();
+    for fd in new_fds {
+        fds.push_back(Rc::new(fd));
+    }
+    Ok(())
+}
+
 fn read_from_socket(
     fd: BorrowedFd<'_>,
     buffer: &mut InputBuffer,
     fds: &mut VecDeque<Rc<OwnedFd>>,
 ) -> Result<(), TransError> {
-    let iovec = &mut as_bytes_mut(&mut buffer.buffer[buffer.valid_from_word..])
-        [buffer.valid_bytes..];
+    let iovec =
+        &mut as_bytes_mut(&mut buffer.buffer[buffer.valid_from_word..])[buffer.valid_bytes..];
     let mut iov = [io::IoSliceMut::new(iovec)];
     let mut control_buf = [MaybeUninit::uninit(); 128];
     let mut control = rustix::net::RecvAncillaryBuffer::new(&mut control_buf);
@@ -173,7 +248,10 @@ pub(crate) fn flush_buffer(
     }
 }
 
-fn write_to_socket(socket: BorrowedFd<'_>, buffer: &mut OutputBuffer) -> Result<FlushResult, TransError> {
+fn write_to_socket(
+    socket: BorrowedFd<'_>,
+    buffer: &mut OutputBuffer,
+) -> Result<FlushResult, TransError> {
     let start = buffer.valid_from_byte;
     let mut end = buffer.valid_to_byte;
     let mut fd_offset = None;
@@ -222,9 +300,7 @@ fn write_to_socket(socket: BorrowedFd<'_>, buffer: &mut OutputBuffer) -> Result<
             }
             Ok(FlushResult::Blocked)
         }
-        Err(rustix::io::Errno::CONNRESET) | Err(rustix::io::Errno::PIPE) => {
-            Err(TransError::Closed)
-        }
+        Err(rustix::io::Errno::CONNRESET) | Err(rustix::io::Errno::PIPE) => Err(TransError::Closed),
         Err(e) => Err(TransError::WriteToSocket(e.into())),
     }
 }
@@ -314,5 +390,55 @@ impl OutputSwapchain {
             }
         }
         Ok(FlushResult::Done)
+    }
+
+    pub(crate) fn drain_output(
+        &mut self,
+        max_bytes: usize,
+    ) -> (Vec<u8>, Vec<(usize, Vec<OwnedFd>)>) {
+        let mut all_bytes = Vec::new();
+        let mut all_fds: Vec<(usize, Vec<OwnedFd>)> = Vec::new();
+        while all_bytes.len() < max_bytes {
+            let Some(buf) = self.pending.front_mut() else {
+                break;
+            };
+            let available = buf.valid_to_byte - buf.valid_from_byte;
+            if available == 0 {
+                let buf = self.pending.pop_front().unwrap();
+                self.stash.push(buf);
+                continue;
+            }
+            let remaining = max_bytes - all_bytes.len();
+            let drain_len = available.min(remaining);
+            let start = buf.valid_from_byte;
+            let end = start + drain_len;
+            let base_offset = all_bytes.len();
+            let bytes = &as_bytes(&buf.buffer[..])[start..end];
+            all_bytes.extend_from_slice(bytes);
+            while let Some(fdo) = buf.fd_offsets.front() {
+                if fdo.offset_bytes >= end {
+                    break;
+                }
+                let fdo = buf.fd_offsets.pop_front().unwrap();
+                let offset = base_offset + fdo.offset_bytes.saturating_sub(start);
+                let fds: Vec<OwnedFd> = buf
+                    .fds
+                    .drain(..fdo.num_fds)
+                    .map(|rc_fd| match Rc::try_unwrap(rc_fd) {
+                        Ok(fd) => fd,
+                        Err(rc) => rc.try_clone().expect("failed to duplicate fd"),
+                    })
+                    .collect();
+                all_fds.push((offset, fds));
+            }
+            buf.valid_from_byte = end;
+            if buf.valid_from_byte >= buf.valid_to_byte {
+                let mut buf = self.pending.pop_front().unwrap();
+                buf.valid_from_byte = 0;
+                buf.valid_to_byte = 0;
+                self.stash.push(buf);
+            }
+        }
+        (all_bytes, all_fds)
     }
 }

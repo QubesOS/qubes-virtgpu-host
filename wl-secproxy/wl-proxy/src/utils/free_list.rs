@@ -5,7 +5,6 @@ use std::{
     marker::PhantomData,
 };
 
-
 type Seg = usize;
 const SEG_SIZE: usize = Seg::BITS as usize;
 

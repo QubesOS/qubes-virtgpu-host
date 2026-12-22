@@ -1,6 +1,7 @@
 //! Helpers that take care of most of the boilerplate for simple proxies.
 
 use {
+    crate::utils::on_drop::OnDrop,
     crate::{
         acceptor::{Acceptor, AcceptorError},
         client::ClientHandler,
@@ -9,7 +10,6 @@ use {
         utils::env::WAYLAND_DISPLAY,
     },
     error_reporter::Report,
-    crate::utils::on_drop::OnDrop,
     std::{
         collections::HashMap,
         io,

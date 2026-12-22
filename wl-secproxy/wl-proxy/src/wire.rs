@@ -10,8 +10,7 @@ impl MessageFormatter<'_> {
     #[inline(always)]
     pub(crate) fn array(&mut self, data: &[u8]) {
         self.words([data.len() as u32]);
-        as_bytes_mut(&mut self.buffer[self.words_written..])[..data.len()]
-            .copy_from_slice(data);
+        as_bytes_mut(&mut self.buffer[self.words_written..])[..data.len()].copy_from_slice(data);
         self.words_written += (data.len() + 3) / 4;
     }
 

@@ -29,11 +29,7 @@ pub use wl_proxy::protocols::{
     },
 };
 
-use crate::{
-    ProxyError, SecProxyConfig,
-    seat::ProxyWlSeat,
-    xdg,
-};
+use crate::{ProxyError, SecProxyConfig, seat::ProxyWlSeat, xdg};
 
 #[allow(dead_code)]
 pub struct Globals {

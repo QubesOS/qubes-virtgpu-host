@@ -3,7 +3,6 @@ use std::{
     mem,
 };
 
-
 pub(crate) struct Stack<T> {
     vec: UnsafeCell<Vec<T>>,
     borrowed: Cell<bool>,
