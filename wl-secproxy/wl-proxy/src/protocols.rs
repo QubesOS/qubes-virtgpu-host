@@ -43,12 +43,6 @@ mod all_types {
     pub(super) use super::wayland::wl_seat::WlSeat;
     pub(super) use super::wayland::wl_seat::WlSeatCapability;
     pub(super) use super::wayland::wl_seat::WlSeatError;
-    pub(super) use super::wayland::wl_shell::WlShell;
-    pub(super) use super::wayland::wl_shell::WlShellError;
-    pub(super) use super::wayland::wl_shell_surface::WlShellSurface;
-    pub(super) use super::wayland::wl_shell_surface::WlShellSurfaceResize;
-    pub(super) use super::wayland::wl_shell_surface::WlShellSurfaceTransient;
-    pub(super) use super::wayland::wl_shell_surface::WlShellSurfaceFullscreenMethod;
     pub(super) use super::wayland::wl_shm::WlShm;
     pub(super) use super::wayland::wl_shm::WlShmError;
     pub(super) use super::wayland::wl_shm::WlShmFormat;
@@ -147,8 +141,6 @@ mod all_types {
                 ("wl_region", ObjectInterface::WlRegion),
                 ("wl_registry", ObjectInterface::WlRegistry),
                 ("wl_seat", ObjectInterface::WlSeat),
-                ("wl_shell", ObjectInterface::WlShell),
-                ("wl_shell_surface", ObjectInterface::WlShellSurface),
                 ("wl_shm", ObjectInterface::WlShm),
                 ("wl_shm_pool", ObjectInterface::WlShmPool),
                 ("wl_subcompositor", ObjectInterface::WlSubcompositor),
@@ -277,18 +269,6 @@ mod all_types {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
                     }
                     Ok(WlSeat::new(state, version))
-                }
-                Self::WlShell => {
-                    if version > WlShell::XML_VERSION {
-                        return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
-                    }
-                    Ok(WlShell::new(state, version))
-                }
-                Self::WlShellSurface => {
-                    if version > WlShellSurface::XML_VERSION {
-                        return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
-                    }
-                    Ok(WlShellSurface::new(state, version))
                 }
                 Self::WlShm => {
                     if version > WlShm::XML_VERSION {
@@ -525,10 +505,6 @@ pub enum ObjectInterface {
     WlRegistry,
     /// wl_seat
     WlSeat,
-    /// wl_shell
-    WlShell,
-    /// wl_shell_surface
-    WlShellSurface,
     /// wl_shm
     WlShm,
     /// wl_shm_pool
@@ -615,8 +591,6 @@ impl ObjectInterface {
             Self::WlRegion => "wl_region",
             Self::WlRegistry => "wl_registry",
             Self::WlSeat => "wl_seat",
-            Self::WlShell => "wl_shell",
-            Self::WlShellSurface => "wl_shell_surface",
             Self::WlShm => "wl_shm",
             Self::WlShmPool => "wl_shm_pool",
             Self::WlSubcompositor => "wl_subcompositor",
@@ -670,8 +644,6 @@ impl ObjectInterface {
             Self::WlRegion => 7,
             Self::WlRegistry => 1,
             Self::WlSeat => 11,
-            Self::WlShell => 1,
-            Self::WlShellSurface => 1,
             Self::WlShm => 3,
             Self::WlShmPool => 3,
             Self::WlSubcompositor => 1,
