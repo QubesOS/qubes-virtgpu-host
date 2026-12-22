@@ -197,140 +197,59 @@ mod all_types {
     impl ObjectInterface {
         #[expect(clippy::should_implement_trait)]
         pub fn from_str(interface: &str) -> Option<ObjectInterface> {
-            static INTERFACES: phf::Map<&'static str, Option<ObjectInterface>> = phf::phf_map! {
-                "wl_buffer" => Some(ObjectInterface::WlBuffer),
-                "wl_callback" => Some(ObjectInterface::WlCallback),
-                "wl_compositor" => Some(ObjectInterface::WlCompositor),
-                "wl_data_device" => Some(ObjectInterface::WlDataDevice),
-                "wl_data_device_manager" => Some(ObjectInterface::WlDataDeviceManager),
-                "wl_data_offer" => Some(ObjectInterface::WlDataOffer),
-                "wl_data_source" => Some(ObjectInterface::WlDataSource),
-                "wl_display" => Some(ObjectInterface::WlDisplay),
-                "wl_fixes" => Some(ObjectInterface::WlFixes),
-                "wl_keyboard" => Some(ObjectInterface::WlKeyboard),
-                "wl_output" => Some(ObjectInterface::WlOutput),
-                "wl_pointer" => Some(ObjectInterface::WlPointer),
-                "wl_region" => Some(ObjectInterface::WlRegion),
-                "wl_registry" => Some(ObjectInterface::WlRegistry),
-                "wl_seat" => Some(ObjectInterface::WlSeat),
-                "wl_shell" => Some(ObjectInterface::WlShell),
-                "wl_shell_surface" => Some(ObjectInterface::WlShellSurface),
-                "wl_shm" => Some(ObjectInterface::WlShm),
-                "wl_shm_pool" => Some(ObjectInterface::WlShmPool),
-                "wl_subcompositor" => Some(ObjectInterface::WlSubcompositor),
-                "wl_subsurface" => Some(ObjectInterface::WlSubsurface),
-                "wl_surface" => Some(ObjectInterface::WlSurface),
-                "wl_touch" => Some(ObjectInterface::WlTouch),
-                "wp_cursor_shape_device_v1" => {
-                    #[cfg(feature = "protocol-cursor_shape_v1")] { Some(ObjectInterface::WpCursorShapeDeviceV1) }
-                    #[cfg(not(feature = "protocol-cursor_shape_v1"))] { None }
-                },
-                "wp_cursor_shape_manager_v1" => {
-                    #[cfg(feature = "protocol-cursor_shape_v1")] { Some(ObjectInterface::WpCursorShapeManagerV1) }
-                    #[cfg(not(feature = "protocol-cursor_shape_v1"))] { None }
-                },
-                "wp_fractional_scale_manager_v1" => {
-                    #[cfg(feature = "protocol-fractional_scale_v1")] { Some(ObjectInterface::WpFractionalScaleManagerV1) }
-                    #[cfg(not(feature = "protocol-fractional_scale_v1"))] { None }
-                },
-                "wp_fractional_scale_v1" => {
-                    #[cfg(feature = "protocol-fractional_scale_v1")] { Some(ObjectInterface::WpFractionalScaleV1) }
-                    #[cfg(not(feature = "protocol-fractional_scale_v1"))] { None }
-                },
-                "zwp_linux_buffer_params_v1" => {
-                    #[cfg(feature = "protocol-linux_dmabuf_v1")] { Some(ObjectInterface::ZwpLinuxBufferParamsV1) }
-                    #[cfg(not(feature = "protocol-linux_dmabuf_v1"))] { None }
-                },
-                "zwp_linux_dmabuf_feedback_v1" => {
-                    #[cfg(feature = "protocol-linux_dmabuf_v1")] { Some(ObjectInterface::ZwpLinuxDmabufFeedbackV1) }
-                    #[cfg(not(feature = "protocol-linux_dmabuf_v1"))] { None }
-                },
-                "zwp_linux_dmabuf_v1" => {
-                    #[cfg(feature = "protocol-linux_dmabuf_v1")] { Some(ObjectInterface::ZwpLinuxDmabufV1) }
-                    #[cfg(not(feature = "protocol-linux_dmabuf_v1"))] { None }
-                },
-                "wp_security_context_manager_v1" => {
-                    #[cfg(feature = "protocol-security_context_v1")] { Some(ObjectInterface::WpSecurityContextManagerV1) }
-                    #[cfg(not(feature = "protocol-security_context_v1"))] { None }
-                },
-                "wp_security_context_v1" => {
-                    #[cfg(feature = "protocol-security_context_v1")] { Some(ObjectInterface::WpSecurityContextV1) }
-                    #[cfg(not(feature = "protocol-security_context_v1"))] { None }
-                },
-                "zwp_tablet_manager_v2" => {
-                    #[cfg(feature = "protocol-tablet_v2")] { Some(ObjectInterface::ZwpTabletManagerV2) }
-                    #[cfg(not(feature = "protocol-tablet_v2"))] { None }
-                },
-                "zwp_tablet_pad_dial_v2" => {
-                    #[cfg(feature = "protocol-tablet_v2")] { Some(ObjectInterface::ZwpTabletPadDialV2) }
-                    #[cfg(not(feature = "protocol-tablet_v2"))] { None }
-                },
-                "zwp_tablet_pad_group_v2" => {
-                    #[cfg(feature = "protocol-tablet_v2")] { Some(ObjectInterface::ZwpTabletPadGroupV2) }
-                    #[cfg(not(feature = "protocol-tablet_v2"))] { None }
-                },
-                "zwp_tablet_pad_ring_v2" => {
-                    #[cfg(feature = "protocol-tablet_v2")] { Some(ObjectInterface::ZwpTabletPadRingV2) }
-                    #[cfg(not(feature = "protocol-tablet_v2"))] { None }
-                },
-                "zwp_tablet_pad_strip_v2" => {
-                    #[cfg(feature = "protocol-tablet_v2")] { Some(ObjectInterface::ZwpTabletPadStripV2) }
-                    #[cfg(not(feature = "protocol-tablet_v2"))] { None }
-                },
-                "zwp_tablet_pad_v2" => {
-                    #[cfg(feature = "protocol-tablet_v2")] { Some(ObjectInterface::ZwpTabletPadV2) }
-                    #[cfg(not(feature = "protocol-tablet_v2"))] { None }
-                },
-                "zwp_tablet_seat_v2" => {
-                    #[cfg(feature = "protocol-tablet_v2")] { Some(ObjectInterface::ZwpTabletSeatV2) }
-                    #[cfg(not(feature = "protocol-tablet_v2"))] { None }
-                },
-                "zwp_tablet_tool_v2" => {
-                    #[cfg(feature = "protocol-tablet_v2")] { Some(ObjectInterface::ZwpTabletToolV2) }
-                    #[cfg(not(feature = "protocol-tablet_v2"))] { None }
-                },
-                "zwp_tablet_v2" => {
-                    #[cfg(feature = "protocol-tablet_v2")] { Some(ObjectInterface::ZwpTabletV2) }
-                    #[cfg(not(feature = "protocol-tablet_v2"))] { None }
-                },
-                "wp_viewport" => {
-                    #[cfg(feature = "protocol-viewporter")] { Some(ObjectInterface::WpViewport) }
-                    #[cfg(not(feature = "protocol-viewporter"))] { None }
-                },
-                "wp_viewporter" => {
-                    #[cfg(feature = "protocol-viewporter")] { Some(ObjectInterface::WpViewporter) }
-                    #[cfg(not(feature = "protocol-viewporter"))] { None }
-                },
-                "zxdg_decoration_manager_v1" => {
-                    #[cfg(feature = "protocol-xdg_decoration_unstable_v1")] { Some(ObjectInterface::ZxdgDecorationManagerV1) }
-                    #[cfg(not(feature = "protocol-xdg_decoration_unstable_v1"))] { None }
-                },
-                "zxdg_toplevel_decoration_v1" => {
-                    #[cfg(feature = "protocol-xdg_decoration_unstable_v1")] { Some(ObjectInterface::ZxdgToplevelDecorationV1) }
-                    #[cfg(not(feature = "protocol-xdg_decoration_unstable_v1"))] { None }
-                },
-                "xdg_popup" => {
-                    #[cfg(feature = "protocol-xdg_shell")] { Some(ObjectInterface::XdgPopup) }
-                    #[cfg(not(feature = "protocol-xdg_shell"))] { None }
-                },
-                "xdg_positioner" => {
-                    #[cfg(feature = "protocol-xdg_shell")] { Some(ObjectInterface::XdgPositioner) }
-                    #[cfg(not(feature = "protocol-xdg_shell"))] { None }
-                },
-                "xdg_surface" => {
-                    #[cfg(feature = "protocol-xdg_shell")] { Some(ObjectInterface::XdgSurface) }
-                    #[cfg(not(feature = "protocol-xdg_shell"))] { None }
-                },
-                "xdg_toplevel" => {
-                    #[cfg(feature = "protocol-xdg_shell")] { Some(ObjectInterface::XdgToplevel) }
-                    #[cfg(not(feature = "protocol-xdg_shell"))] { None }
-                },
-                "xdg_wm_base" => {
-                    #[cfg(feature = "protocol-xdg_shell")] { Some(ObjectInterface::XdgWmBase) }
-                    #[cfg(not(feature = "protocol-xdg_shell"))] { None }
-                },
-            };
-            INTERFACES.get(interface).copied().flatten()
+            static INTERFACES: std::sync::LazyLock<std::collections::HashMap<&'static str, ObjectInterface>> = std::sync::LazyLock::new(|| std::collections::HashMap::from([
+                ("wl_buffer", ObjectInterface::WlBuffer),
+                ("wl_callback", ObjectInterface::WlCallback),
+                ("wl_compositor", ObjectInterface::WlCompositor),
+                ("wl_data_device", ObjectInterface::WlDataDevice),
+                ("wl_data_device_manager", ObjectInterface::WlDataDeviceManager),
+                ("wl_data_offer", ObjectInterface::WlDataOffer),
+                ("wl_data_source", ObjectInterface::WlDataSource),
+                ("wl_display", ObjectInterface::WlDisplay),
+                ("wl_fixes", ObjectInterface::WlFixes),
+                ("wl_keyboard", ObjectInterface::WlKeyboard),
+                ("wl_output", ObjectInterface::WlOutput),
+                ("wl_pointer", ObjectInterface::WlPointer),
+                ("wl_region", ObjectInterface::WlRegion),
+                ("wl_registry", ObjectInterface::WlRegistry),
+                ("wl_seat", ObjectInterface::WlSeat),
+                ("wl_shell", ObjectInterface::WlShell),
+                ("wl_shell_surface", ObjectInterface::WlShellSurface),
+                ("wl_shm", ObjectInterface::WlShm),
+                ("wl_shm_pool", ObjectInterface::WlShmPool),
+                ("wl_subcompositor", ObjectInterface::WlSubcompositor),
+                ("wl_subsurface", ObjectInterface::WlSubsurface),
+                ("wl_surface", ObjectInterface::WlSurface),
+                ("wl_touch", ObjectInterface::WlTouch),
+                ("wp_cursor_shape_device_v1", ObjectInterface::WpCursorShapeDeviceV1),
+                ("wp_cursor_shape_manager_v1", ObjectInterface::WpCursorShapeManagerV1),
+                ("wp_fractional_scale_manager_v1", ObjectInterface::WpFractionalScaleManagerV1),
+                ("wp_fractional_scale_v1", ObjectInterface::WpFractionalScaleV1),
+                ("zwp_linux_buffer_params_v1", ObjectInterface::ZwpLinuxBufferParamsV1),
+                ("zwp_linux_dmabuf_feedback_v1", ObjectInterface::ZwpLinuxDmabufFeedbackV1),
+                ("zwp_linux_dmabuf_v1", ObjectInterface::ZwpLinuxDmabufV1),
+                ("wp_security_context_manager_v1", ObjectInterface::WpSecurityContextManagerV1),
+                ("wp_security_context_v1", ObjectInterface::WpSecurityContextV1),
+                ("zwp_tablet_manager_v2", ObjectInterface::ZwpTabletManagerV2),
+                ("zwp_tablet_pad_dial_v2", ObjectInterface::ZwpTabletPadDialV2),
+                ("zwp_tablet_pad_group_v2", ObjectInterface::ZwpTabletPadGroupV2),
+                ("zwp_tablet_pad_ring_v2", ObjectInterface::ZwpTabletPadRingV2),
+                ("zwp_tablet_pad_strip_v2", ObjectInterface::ZwpTabletPadStripV2),
+                ("zwp_tablet_pad_v2", ObjectInterface::ZwpTabletPadV2),
+                ("zwp_tablet_seat_v2", ObjectInterface::ZwpTabletSeatV2),
+                ("zwp_tablet_tool_v2", ObjectInterface::ZwpTabletToolV2),
+                ("zwp_tablet_v2", ObjectInterface::ZwpTabletV2),
+                ("wp_viewport", ObjectInterface::WpViewport),
+                ("wp_viewporter", ObjectInterface::WpViewporter),
+                ("zxdg_decoration_manager_v1", ObjectInterface::ZxdgDecorationManagerV1),
+                ("zxdg_toplevel_decoration_v1", ObjectInterface::ZxdgToplevelDecorationV1),
+                ("xdg_popup", ObjectInterface::XdgPopup),
+                ("xdg_positioner", ObjectInterface::XdgPositioner),
+                ("xdg_surface", ObjectInterface::XdgSurface),
+                ("xdg_toplevel", ObjectInterface::XdgToplevel),
+                ("xdg_wm_base", ObjectInterface::XdgWmBase),
+            ]));
+            INTERFACES.get(interface).copied()
         }
 
         fn create_object(self, state: &Rc<State>, version: u32) -> Result<Rc<dyn Object>, ObjectError> {
