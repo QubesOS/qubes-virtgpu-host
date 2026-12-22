@@ -119,8 +119,8 @@ impl WlSurfaceHandler for ClientWlSurface {
         &mut self,
         slf: &Rc<WlSurface>,
         buffer: Option<&Rc<WlBuffer>>,
-        x: i32,
-        y: i32,
+        _x: i32,
+        _y: i32,
     ) {
         if let Some(buffer) = buffer {
             if let Ok(buf_handler) = buffer.try_get_handler_ref::<client_buffer::ClientWlBuffer>() {
@@ -131,7 +131,12 @@ impl WlSurfaceHandler for ClientWlSurface {
         } else {
             log::debug!("surface {slf:?} buffer cleared");
         }
-        slf.send_attach(buffer, x, y);
+        // XXX: this offset (and below) is odd. teleport for toplevels, no-op for subsurf/xdg-popup. investigate if something breaks..
+        slf.send_attach(buffer, 0, 0);
+    }
+
+    fn handle_offset(&mut self, slf: &Rc<WlSurface>, x: i32, y: i32) {
+        log::debug!("surface {slf:?} offset({x},{y}) swallowed");
     }
 
     fn handle_commit(&mut self, slf: &Rc<WlSurface>) {
@@ -198,7 +203,9 @@ fn rect_union(a: Bounds, b: Bounds) -> Bounds {
     let x0 = a.x.min(b.x);
     let y0 = a.y.min(b.y);
     let x1 = a.x.saturating_add(a.width).max(b.x.saturating_add(b.width));
-    let y1 = a.y.saturating_add(a.height).max(b.y.saturating_add(b.height));
+    let y1 =
+        a.y.saturating_add(a.height)
+            .max(b.y.saturating_add(b.height));
     Bounds {
         x: x0,
         y: y0,
@@ -249,10 +256,7 @@ fn reclamp_child(
     stack: &mut Vec<(Rc<WlSurface>, (i64, i64))>,
 ) {
     let cpos = ch.pos.get();
-    let abs = (
-        origin.0 + i64::from(cpos.0),
-        origin.1 + i64::from(cpos.1),
-    );
+    let abs = (origin.0 + i64::from(cpos.0), origin.1 + i64::from(cpos.1));
     let size = ch.effective_size().unwrap_or((0, 0));
     let mut clamped = abs;
     if let Some((mw, mh)) = main {
@@ -268,10 +272,7 @@ fn reclamp_child(
             width: size.0,
             height: size.1,
         };
-        let newpos = (
-            sat_i32(clamped.0 - origin.0),
-            sat_i32(clamped.1 - origin.1),
-        );
+        let newpos = (sat_i32(clamped.0 - origin.0), sat_i32(clamped.1 - origin.1));
         if let Some(sub) = &*ch.subsurface.borrow() {
             let _ = sub.try_send_set_position(newpos.0, newpos.1);
         }
@@ -334,7 +335,9 @@ fn reclamp_tree(
     let mut stack: Vec<(Rc<WlSurface>, (i64, i64))> = vec![(root.clone(), (0, 0))];
     while let Some((surf, origin)) = stack.pop() {
         if Rc::ptr_eq(&surf, start) {
-            reclamp_node(start_h, origin, main, m, &mut bbox, &mut stack, start, start_h);
+            reclamp_node(
+                start_h, origin, main, m, &mut bbox, &mut stack, start, start_h,
+            );
         } else if let Ok(h) = surf.try_get_handler_ref::<ClientWlSurface>() {
             reclamp_node(&h, origin, main, m, &mut bbox, &mut stack, start, start_h);
         }
