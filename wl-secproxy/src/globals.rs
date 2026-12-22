@@ -83,6 +83,9 @@ impl WlRegistryHandler for ClientWlRegistry {
                     .set_handler(xdg::ClientZxdgDecorationManagerV1);
                 return;
             }
+            WlSubcompositor::INTERFACE => id
+                .downcast::<WlSubcompositor>()
+                .set_handler(xdg::ClientWlSubcompositor),
             WlShm::INTERFACE => id
                 .downcast::<WlShm>()
                 .set_handler(crate::client_buffer::ClientWlShm),

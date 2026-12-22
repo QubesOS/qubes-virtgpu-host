@@ -41,6 +41,10 @@ impl SimpleBufferPool {
         })
     }
 
+    pub fn destroy(&self) {
+        let _ = self.pool.try_send_destroy();
+    }
+
     pub fn buffer(
         &mut self,
         width: i32,

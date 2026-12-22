@@ -11,6 +11,7 @@ use wl_proxy::{
             WpCursorShapeDeviceV1, WpCursorShapeDeviceV1Shape,
         },
         wayland::{
+            wl_buffer::WlBuffer,
             wl_pointer::WlPointerButtonState,
             wl_seat::WlSeat,
             wl_subsurface::WlSubsurface,
@@ -29,7 +30,6 @@ use crate::{
 
 #[derive(Default, Debug, Clone, PartialEq)]
 struct DecoParams {
-    has_geometry: bool,
     prefers_ssd: bool,
     is_active: bool,
     is_fullscreen: bool,
@@ -46,6 +46,7 @@ pub struct Deco {
     subsurface: Rc<WlSubsurface>,
     toplevel: Rc<XdgToplevel>,
     pool: RefCell<SimpleBufferPool>,
+    buffer: RefCell<Option<Rc<WlBuffer>>>,
     globals: Rc<Globals>,
 }
 
@@ -160,6 +161,7 @@ impl Deco {
             .new_send_get_subsurface(&wl_surface, host_surface);
         subsurface.set_forward_to_client(false);
         subsurface.send_place_below(host_surface);
+        subsurface.send_set_desync();
         let pool = SimpleBufferPool::new(globals, 1, 1)?;
         let deco = Rc::new(Deco {
             last_params: RefCell::new(Default::default()),
@@ -169,27 +171,24 @@ impl Deco {
             subsurface,
             toplevel: toplevel.clone(),
             pool: RefCell::new(pool),
+            buffer: RefCell::new(None),
             globals: globals.clone(),
         });
         wl_surface.set_handler(DecoSurface(deco.clone()));
         Ok(deco)
     }
 
-    pub fn handle_intrinsic_size(&self, width: i32, height: i32) {
-        let mut params = self.next_params.borrow_mut();
-        if params.has_geometry {
-            return;
+    pub fn set_union_bounds(&self, bounds: Bounds) {
+        self.next_params.borrow_mut().bounds = bounds;
+    }
+
+    pub fn destroy(&self) {
+        let _ = self.subsurface.try_send_destroy();
+        let _ = self.wl_surface.try_send_destroy();
+        if let Some(buf) = self.buffer.borrow_mut().take() {
+            let _ = buf.try_send_destroy();
         }
-        log::debug!(
-            "decoration {:?} handling buffer size {width}x{height}",
-            self.wl_surface
-        );
-        params.bounds = Bounds {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        };
+        self.pool.borrow().destroy();
     }
 
     pub fn handle_window_geometry(
@@ -203,14 +202,6 @@ impl Deco {
             "decoration {:?} handling geometry {width}x{height} @ {x},{y}",
             self.wl_surface
         );
-        let mut params = self.next_params.borrow_mut();
-        params.has_geometry = true;
-        params.bounds = Bounds {
-            x,
-            y,
-            width,
-            height,
-        };
         let width = width + self.border_size * 2;
         let height = height + self.last_top_size() + self.border_size;
         // XXX: it's not good that we use the last state here!! Gotta buffer the geometry until commit and send on pre-commit?
@@ -270,12 +261,15 @@ impl Deco {
             log::debug!("decoration {:?} unchanged", self.wl_surface);
             return Ok(());
         }
+        let bounds = &params.bounds;
+        if bounds.width <= 0 || bounds.height <= 0 {
+            return Ok(());
+        }
         log::debug!(
             "decoration {:?} changed to {params:?}, drawing",
             self.wl_surface
         );
         self.last_params.replace(params.clone());
-        let bounds = &params.bounds;
         let (width, height) = self.transform_size(bounds.width, bounds.height);
 
         let mut pool = self.pool.borrow_mut();
@@ -285,23 +279,30 @@ impl Deco {
         let (pre, pix, post) = unsafe { map.align_to_mut::<u32>() };
         assert!(pre.is_empty() && post.is_empty());
         let bg_argb = self.globals.config.background.to_argb8888(params.is_active);
-        for y in 0..height {
-            for x in 0..width {
-                pix[(y * width + x) as usize] = bg_argb;
-            }
-        }
+        pix.fill(bg_argb);
 
         self.wl_surface.send_attach(Some(&buf), 0, 0);
+        if let Some(old) = self.buffer.replace(Some(buf)) {
+            let _ = old.try_send_destroy();
+        }
         self.wl_surface.send_damage_buffer(0, 0, width, height);
-        let input_region = self.globals.wl_compositor.new_send_create_region();
-        input_region.set_forward_to_client(false);
-        input_region.send_add(0, 0, width, self.last_top_size());
-        input_region.send_add(0, 0, self.border_size, height);
-        input_region.send_add(width - self.border_size, 0, self.border_size, height);
-        input_region.send_add(0, height - self.border_size, width, self.border_size);
-        self.wl_surface.send_set_input_region(Some(&input_region));
+        let b = self.border_size;
+        let t = self.last_top_size();
+        let input = self.globals.wl_compositor.new_send_create_region();
+        input.set_forward_to_client(false);
+        input.send_add(0, 0, width, t);
+        input.send_add(0, 0, b, height);
+        input.send_add(width - b, 0, b, height);
+        input.send_add(0, height - b, width, b);
+        self.wl_surface.send_set_input_region(Some(&input));
+        input.send_destroy();
+        let opaque = self.globals.wl_compositor.new_send_create_region();
+        opaque.set_forward_to_client(false);
+        opaque.send_add(0, 0, width, height);
+        self.wl_surface.send_set_opaque_region(Some(&opaque));
+        opaque.send_destroy();
         self.subsurface
-            .send_set_position(bounds.x - self.border_size, bounds.y - self.last_top_size());
+            .send_set_position(bounds.x - b, bounds.y - t);
         self.wl_surface.send_commit();
         Ok(())
     }

@@ -1,3 +1,4 @@
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use wl_proxy::{
@@ -12,6 +13,8 @@ use wl_proxy::{
             wl_buffer::WlBuffer,
             wl_compositor::{WlCompositor, WlCompositorHandler},
             wl_output::{WlOutput, WlOutputTransform},
+            wl_subcompositor::{WlSubcompositor, WlSubcompositorHandler},
+            wl_subsurface::{WlSubsurface, WlSubsurfaceHandler},
             wl_surface::{WlSurface, WlSurfaceHandler},
         },
         xdg_decoration_unstable_v1::{
@@ -50,6 +53,11 @@ impl WlCompositorHandler for ClientWlCompositor {
 #[derive(Default)]
 pub struct ClientWlSurface {
     pub xdg_surface: Option<Rc<XdgSurface>>,
+    pub parent: Option<Rc<WlSurface>>,
+    pub children: RefCell<Vec<Rc<WlSurface>>>,
+    pub pos: Cell<(i32, i32)>,
+    pub subsurface: RefCell<Option<Rc<WlSubsurface>>>,
+    pub pending_old_rect: RefCell<Option<Bounds>>,
 
     // All of this is buffered next state, we don't reference past state here
     pub transform: Option<WlOutputTransform>,
@@ -59,7 +67,44 @@ pub struct ClientWlSurface {
     pub wp_dest_size: Option<(i32, i32)>,
 }
 
+impl ClientWlSurface {
+    fn effective_size(&self) -> Option<(i32, i32)> {
+        if let Some(size) = self.wp_dest_size {
+            return Some(size);
+        }
+        if let Some(size) = self.wp_src_size {
+            return Some(size);
+        }
+        let (mut width, mut height) = self.buffer_size?;
+        if let Some(transform) = self.transform
+            && (transform == WlOutputTransform::_90
+                || transform == WlOutputTransform::_270
+                || transform == WlOutputTransform::FLIPPED_90
+                || transform == WlOutputTransform::FLIPPED_270)
+        {
+            std::mem::swap(&mut width, &mut height);
+        }
+        if let Some(scale) = self.scale
+            && scale > 0
+        {
+            width /= scale;
+            height /= scale;
+        }
+        Some((width, height))
+    }
+}
+
 impl WlSurfaceHandler for ClientWlSurface {
+    fn handle_destroy(&mut self, slf: &Rc<WlSurface>) {
+        if let Some(xdg_surface) = self.xdg_surface.take()
+            && let Ok(h) = xdg_surface.try_get_handler_ref::<ClientXdgSurface>()
+            && let Some(deco) = &h.deco
+        {
+            deco.destroy();
+        }
+        slf.send_destroy();
+    }
+
     fn handle_set_buffer_transform(&mut self, slf: &Rc<WlSurface>, transform: WlOutputTransform) {
         self.transform = Some(transform);
         slf.send_set_buffer_transform(transform);
@@ -91,40 +136,295 @@ impl WlSurfaceHandler for ClientWlSurface {
 
     fn handle_commit(&mut self, slf: &Rc<WlSurface>) {
         log::debug!("commit {slf:?}");
-        let Some(ref xdg_surface) = self.xdg_surface else {
-            // probably a cursor
-            slf.send_commit();
-            return;
-        };
-        let surf_handler = xdg_surface.get_handler_ref::<ClientXdgSurface>();
-        if let Some(deco) = surf_handler.deco.as_ref() {
-            if let Some((width, height)) = self.wp_dest_size {
-                deco.handle_intrinsic_size(width, height);
-            } else if let Some((width, height)) = self.wp_src_size {
-                // "If the source rectangle is set and the destination size is not set,
-                // [..] the surface size becomes the source rectangle size"
-                deco.handle_intrinsic_size(width, height);
-            } else if let Some((mut width, mut height)) = self.buffer_size {
-                if let Some(transform) = self.transform
-                    && (transform == WlOutputTransform::_90
-                        || transform == WlOutputTransform::_270
-                        || transform == WlOutputTransform::FLIPPED_270
-                        || transform == WlOutputTransform::FLIPPED_270)
-                {
-                    std::mem::swap(&mut width, &mut height);
-                }
-                if let Some(scale) = self.scale {
-                    width /= scale;
-                    height /= scale;
-                }
-                deco.handle_intrinsic_size(width, height);
-            }
-            if let Err(e) = deco.handle_commit() {
-                log::error!("decoration draw failed: {e}");
+        refresh_deco(slf, self);
+        slf.send_commit();
+        for child in self.children.borrow().iter() {
+            if let Ok(h) = child.try_get_handler_ref::<ClientWlSurface>() {
+                h.pending_old_rect.borrow_mut().take();
             }
         }
-        slf.send_commit();
     }
+}
+
+const CLAMP_MARGIN: i32 = 128;
+
+#[derive(Clone)]
+struct SurfData {
+    pos: (i32, i32),
+    size: Option<(i32, i32)>,
+    parent: Option<Rc<WlSurface>>,
+    xdg_surface: Option<Rc<XdgSurface>>,
+}
+
+fn surf_data(h: &ClientWlSurface) -> SurfData {
+    SurfData {
+        pos: h.pos.get(),
+        size: h.effective_size(),
+        parent: h.parent.clone(),
+        xdg_surface: h.xdg_surface.clone(),
+    }
+}
+
+/// Handler data for `surf`, using `start_h` when `surf` is `start` (its
+/// handler is already borrowed by the caller).
+fn data_of(
+    surf: &Rc<WlSurface>,
+    start: &Rc<WlSurface>,
+    start_h: &ClientWlSurface,
+) -> Option<SurfData> {
+    if Rc::ptr_eq(surf, start) {
+        Some(surf_data(start_h))
+    } else {
+        surf.try_get_handler_ref::<ClientWlSurface>()
+            .ok()
+            .map(|h| surf_data(&h))
+    }
+}
+
+fn tree_root(
+    start: &Rc<WlSurface>,
+    start_h: &ClientWlSurface,
+) -> Option<(Rc<WlSurface>, SurfData)> {
+    let mut cur = start.clone();
+    let mut data = data_of(&cur, start, start_h)?;
+    while let Some(parent) = data.parent.clone() {
+        cur = parent;
+        data = data_of(&cur, start, start_h)?;
+    }
+    Some((cur, data))
+}
+
+fn rect_union(a: Bounds, b: Bounds) -> Bounds {
+    let x0 = a.x.min(b.x);
+    let y0 = a.y.min(b.y);
+    let x1 = a.x.saturating_add(a.width).max(b.x.saturating_add(b.width));
+    let y1 = a.y.saturating_add(a.height).max(b.y.saturating_add(b.height));
+    Bounds {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0),
+        height: y1.saturating_sub(y0),
+    }
+}
+
+fn sat_i32(v: i64) -> i32 {
+    v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+fn add_rect(bbox: &mut Option<Bounds>, r: Bounds) {
+    *bbox = Some(match bbox.take() {
+        None => r,
+        Some(cur) => rect_union(cur, r),
+    });
+}
+
+const MAX_DECO_DIM: i32 = 16384;
+
+fn cap_bounds(b: Bounds) -> Bounds {
+    Bounds {
+        x: b.x,
+        y: b.y,
+        width: b.width.min(MAX_DECO_DIM),
+        height: b.height.min(MAX_DECO_DIM),
+    }
+}
+
+fn clamp_abs(abs: i64, main: i64, sub: i64, m: i64) -> i64 {
+    let hi_full = main + m - sub;
+    if -m <= hi_full {
+        abs.clamp(-m, hi_full)
+    } else {
+        abs.clamp(-m, main + m)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reclamp_child(
+    ch: &ClientWlSurface,
+    child: &Rc<WlSurface>,
+    origin: (i64, i64),
+    main: Option<(i32, i32)>,
+    m: i64,
+    bbox: &mut Option<Bounds>,
+    stack: &mut Vec<(Rc<WlSurface>, (i64, i64))>,
+) {
+    let cpos = ch.pos.get();
+    let abs = (
+        origin.0 + i64::from(cpos.0),
+        origin.1 + i64::from(cpos.1),
+    );
+    let size = ch.effective_size().unwrap_or((0, 0));
+    let mut clamped = abs;
+    if let Some((mw, mh)) = main {
+        clamped = (
+            clamp_abs(abs.0, i64::from(mw), i64::from(size.0.max(0)), m),
+            clamp_abs(abs.1, i64::from(mh), i64::from(size.1.max(0)), m),
+        );
+    }
+    if clamped != abs {
+        let old = Bounds {
+            x: sat_i32(abs.0),
+            y: sat_i32(abs.1),
+            width: size.0,
+            height: size.1,
+        };
+        let newpos = (
+            sat_i32(clamped.0 - origin.0),
+            sat_i32(clamped.1 - origin.1),
+        );
+        if let Some(sub) = &*ch.subsurface.borrow() {
+            let _ = sub.try_send_set_position(newpos.0, newpos.1);
+        }
+        ch.pos.set(newpos);
+        *ch.pending_old_rect.borrow_mut() = Some(old);
+        add_rect(bbox, old);
+    }
+    stack.push((child.clone(), clamped));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reclamp_node(
+    h: &ClientWlSurface,
+    origin: (i64, i64),
+    main: Option<(i32, i32)>,
+    m: i64,
+    bbox: &mut Option<Bounds>,
+    stack: &mut Vec<(Rc<WlSurface>, (i64, i64))>,
+    start: &Rc<WlSurface>,
+    start_h: &ClientWlSurface,
+) {
+    if let Some((w, hh)) = h.effective_size() {
+        add_rect(
+            bbox,
+            Bounds {
+                x: sat_i32(origin.0),
+                y: sat_i32(origin.1),
+                width: w,
+                height: hh,
+            },
+        );
+    }
+    if let Some(old) = *h.pending_old_rect.borrow() {
+        add_rect(bbox, old);
+    }
+    for child in h.children.borrow().iter() {
+        if Rc::ptr_eq(child, start) {
+            reclamp_child(start_h, child, origin, main, m, bbox, stack);
+        } else if let Ok(ch) = child.try_get_handler_ref::<ClientWlSurface>() {
+            reclamp_child(&ch, child, origin, main, m, bbox, stack);
+        }
+    }
+}
+
+/// Walks the tree, re-clamping every subsurface to the `CLAMP_MARGIN`
+/// region around the main surface and sending corrective set_position
+/// requests for the ones that drifted out (main resize, ancestor moves).
+/// Returns the union of the clamped tree and the pre-correction rects, so
+/// the decoration covers both until the corrections apply at the parent
+/// commit that clears them.
+fn reclamp_tree(
+    root: &Rc<WlSurface>,
+    root_data: &SurfData,
+    start: &Rc<WlSurface>,
+    start_h: &ClientWlSurface,
+) -> Option<Bounds> {
+    let m = i64::from(CLAMP_MARGIN);
+    let main = root_data.size.filter(|(w, h)| *w > 0 && *h > 0);
+    let mut bbox: Option<Bounds> = None;
+    let mut stack: Vec<(Rc<WlSurface>, (i64, i64))> = vec![(root.clone(), (0, 0))];
+    while let Some((surf, origin)) = stack.pop() {
+        if Rc::ptr_eq(&surf, start) {
+            reclamp_node(start_h, origin, main, m, &mut bbox, &mut stack, start, start_h);
+        } else if let Ok(h) = surf.try_get_handler_ref::<ClientWlSurface>() {
+            reclamp_node(&h, origin, main, m, &mut bbox, &mut stack, start, start_h);
+        }
+    }
+    bbox
+}
+
+fn deco_update(
+    root: &Rc<WlSurface>,
+    root_data: &SurfData,
+    start: &Rc<WlSurface>,
+    start_h: &ClientWlSurface,
+    deco: &Rc<Deco>,
+) {
+    let Some(bounds) = reclamp_tree(root, root_data, start, start_h) else {
+        return;
+    };
+    deco.set_union_bounds(cap_bounds(bounds));
+    if let Err(e) = deco.handle_commit() {
+        log::error!("decoration draw failed: {e}");
+    }
+}
+
+/// Recomputes the union bounds of the tree containing `start` and redraws
+/// its decoration, if any. Called before forwarding every surface commit so
+/// the decoration always covers the content the commit is about to show.
+fn refresh_deco(start: &Rc<WlSurface>, start_h: &ClientWlSurface) {
+    let Some((root, root_data)) = tree_root(start, start_h) else {
+        return;
+    };
+    let Some(xdg_surface) = root_data.xdg_surface.clone() else {
+        return;
+    };
+    let Ok(xdg_h) = xdg_surface.try_get_handler_ref::<ClientXdgSurface>() else {
+        return;
+    };
+    let Some(deco) = xdg_h.deco.clone() else {
+        return;
+    };
+    drop(xdg_h);
+    deco_update(&root, &root_data, start, start_h, &deco);
+}
+
+/// Clamps a subsurface position so the subsurface stays within
+/// `CLAMP_MARGIN` of the main surface when it fits, sliding it back
+/// inside otherwise.
+fn clamp_position(parent: &Rc<WlSurface>, surface: &Rc<WlSurface>, x: i32, y: i32) -> (i32, i32) {
+    let mut origin = (0i64, 0i64);
+    let mut cur = parent.clone();
+    let main_size = loop {
+        let data = {
+            let Ok(h) = cur.try_get_handler_ref::<ClientWlSurface>() else {
+                return (x, y);
+            };
+            surf_data(&h)
+        };
+        match data.parent {
+            None => break data.size,
+            Some(p) => {
+                origin.0 += i64::from(data.pos.0);
+                origin.1 += i64::from(data.pos.1);
+                cur = p;
+            }
+        }
+    };
+    let Some((mw, mh)) = main_size else {
+        return (x, y);
+    };
+    if mw <= 0 || mh <= 0 {
+        return (x, y);
+    }
+    let (sw, sh) = surface
+        .try_get_handler_ref::<ClientWlSurface>()
+        .ok()
+        .and_then(|h| h.effective_size())
+        .unwrap_or((0, 0));
+    let m = i64::from(CLAMP_MARGIN);
+    let clamp_axis = |pos: i32, org: i64, main: i32, sub: i32| -> i32 {
+        let abs = clamp_abs(
+            org + i64::from(pos),
+            i64::from(main),
+            i64::from(sub.max(0)),
+            m,
+        );
+        (abs - org).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
+    (
+        clamp_axis(x, origin.0, mw, sw),
+        clamp_axis(y, origin.1, mh, sh),
+    )
 }
 
 pub struct ClientWpViewporter;
@@ -180,6 +480,69 @@ impl WpViewportHandler for ClientWpViewport {
         let mut surf_handler = self.surface.get_handler_mut::<ClientWlSurface>();
         surf_handler.wp_dest_size = Some((width, height));
         slf.send_set_destination(width, height);
+    }
+}
+
+pub struct ClientWlSubcompositor;
+
+impl WlSubcompositorHandler for ClientWlSubcompositor {
+    fn handle_get_subsurface(
+        &mut self,
+        slf: &Rc<WlSubcompositor>,
+        id: &Rc<WlSubsurface>,
+        surface: &Rc<WlSurface>,
+        parent: &Rc<WlSurface>,
+    ) {
+        id.set_handler(ClientWlSubsurface {
+            parent: parent.clone(),
+            surface: surface.clone(),
+        });
+        slf.send_get_subsurface(id, surface, parent);
+        if let Ok(mut h) = surface.try_get_handler_mut::<ClientWlSurface>() {
+            h.parent = Some(parent.clone());
+            h.pos.set((0, 0));
+            *h.subsurface.borrow_mut() = Some(id.clone());
+        }
+        if let Ok(parent_h) = parent.try_get_handler_ref::<ClientWlSurface>() {
+            parent_h.children.borrow_mut().push(surface.clone());
+        }
+    }
+}
+
+struct ClientWlSubsurface {
+    parent: Rc<WlSurface>,
+    surface: Rc<WlSurface>,
+}
+
+impl WlSubsurfaceHandler for ClientWlSubsurface {
+    fn handle_destroy(&mut self, slf: &Rc<WlSubsurface>) {
+        if let Ok(parent_h) = self.parent.try_get_handler_ref::<ClientWlSurface>() {
+            parent_h
+                .children
+                .borrow_mut()
+                .retain(|s| !Rc::ptr_eq(s, &self.surface));
+        }
+        if let Ok(mut h) = self.surface.try_get_handler_mut::<ClientWlSurface>() {
+            h.parent = None;
+            *h.subsurface.borrow_mut() = None;
+        }
+        slf.send_destroy();
+    }
+
+    fn handle_set_position(&mut self, slf: &Rc<WlSubsurface>, x: i32, y: i32) {
+        let (x, y) = clamp_position(&self.parent, &self.surface, x, y);
+        if let Ok(h) = self.surface.try_get_handler_mut::<ClientWlSurface>() {
+            h.pos.set((x, y));
+        }
+        slf.send_set_position(x, y);
+    }
+
+    fn handle_place_above(&mut self, slf: &Rc<WlSubsurface>, sibling: &Rc<WlSurface>) {
+        slf.send_place_above(sibling);
+    }
+
+    fn handle_place_below(&mut self, slf: &Rc<WlSubsurface>, sibling: &Rc<WlSurface>) {
+        slf.send_place_below(sibling);
     }
 }
 
@@ -243,7 +606,12 @@ impl XdgWmBaseHandler for ClientXdgWmBase {
         surface: &Rc<WlSurface>,
     ) {
         let mut surf_handler = surface.get_handler_mut::<ClientWlSurface>();
-        surf_handler.xdg_surface = Some(id.clone());
+        if let Some(old) = surf_handler.xdg_surface.replace(id.clone())
+            && let Ok(old_h) = old.try_get_handler_ref::<ClientXdgSurface>()
+            && let Some(deco) = &old_h.deco
+        {
+            deco.destroy();
+        }
         id.set_handler(ClientXdgSurface {
             deco: None,
             globals: self.globals.clone(),
@@ -266,6 +634,9 @@ struct ClientXdgSurface {
 
 impl XdgSurfaceHandler for ClientXdgSurface {
     fn handle_get_toplevel(&mut self, slf: &Rc<XdgSurface>, id: &Rc<XdgToplevel>) {
+        if let Some(old) = self.deco.take() {
+            old.destroy();
+        }
         let deco = match Deco::new(&self.surface, id, &self.globals) {
             Ok(deco) => deco,
             Err(e) => {
@@ -275,8 +646,12 @@ impl XdgSurfaceHandler for ClientXdgSurface {
             }
         };
         id.set_handler(ClientXdgToplevel::new(&deco));
-        self.deco = Some(deco);
+        self.deco = Some(deco.clone());
         slf.send_get_toplevel(id);
+        if let Ok(surf_h) = self.surface.try_get_handler_ref::<ClientWlSurface>() {
+            let data = surf_data(&surf_h);
+            deco_update(&self.surface, &data, &self.surface, &surf_h, &deco);
+        }
         // To the actual compositor, we're the client, so *it* should hear that we hard-prefer "client" side deco
         if let Some(ref deco_mgr) = self.globals.zxdg_decoration_manager_v1 {
             let deco_obj = deco_mgr.new_send_get_toplevel_decoration(id);
