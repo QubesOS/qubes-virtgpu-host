@@ -6,11 +6,10 @@ use {
     std::{
         env::{set_var, var},
         io,
-        os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+        os::fd::{AsFd, BorrowedFd, OwnedFd},
         rc::Rc,
     },
     thiserror::Error,
-    uapi::{Errno, c, sockaddr_none_mut},
 };
 
 
@@ -108,13 +107,17 @@ impl Acceptor {
             Ok(d) => d,
             _ => return Err(AcceptorErrorType::XrdNotSet.into()),
         };
-        let mut ty = c::SOCK_STREAM | c::SOCK_CLOEXEC;
+        let mut flags = rustix::net::SocketFlags::CLOEXEC;
         if non_blocking {
-            ty |= c::SOCK_NONBLOCK;
+            flags |= rustix::net::SocketFlags::NONBLOCK;
         }
-        let socket = uapi::socket(c::AF_UNIX, ty, 0)
-            .map_err(|e| AcceptorErrorType::CreateSocket(e.into()))?;
-        let socket = socket.into();
+        let socket = rustix::net::socket_with(
+            rustix::net::AddressFamily::UNIX,
+            rustix::net::SocketType::STREAM,
+            flags,
+            None,
+        )
+        .map_err(|e| AcceptorErrorType::CreateSocket(e.into()))?;
         for i in 1..max_tries {
             let lock_fd = match bind_socket(&socket, &xrd, i) {
                 Ok(f) => f,
@@ -123,7 +126,7 @@ impl Acceptor {
                     continue;
                 }
             };
-            if let Err(e) = uapi::listen(socket.as_raw_fd(), 1024) {
+            if let Err(e) = rustix::net::listen(&socket, 1024) {
                 return Err(AcceptorErrorType::ListenFailed(e.into()).into());
             }
             return Ok(Rc::new(Acceptor {
@@ -223,15 +226,10 @@ impl Acceptor {
     /// ```
     pub fn accept(&self) -> Result<Option<OwnedFd>, AcceptorError> {
         loop {
-            let res = uapi::accept4(
-                self.socket.as_raw_fd(),
-                sockaddr_none_mut(),
-                c::SOCK_CLOEXEC,
-            );
-            match res {
-                Ok((s, _)) => return Ok(Some(s.into())),
-                Err(Errno(c::EAGAIN)) => return Ok(None),
-                Err(Errno(c::EINTR)) => {}
+            match rustix::net::accept_with(&self.socket, rustix::net::SocketFlags::CLOEXEC) {
+                Ok(s) => return Ok(Some(s)),
+                Err(rustix::io::Errno::AGAIN) => return Ok(None),
+                Err(rustix::io::Errno::INTR) => {}
                 Err(e) => return Err(AcceptorErrorType::Accept(e.into()).into()),
             }
         }
@@ -245,33 +243,31 @@ impl AsFd for Acceptor {
 }
 
 fn bind_socket(socket: &OwnedFd, xrd: &str, id: u32) -> Result<OwnedFd, AcceptorErrorType> {
-    let mut addr: c::sockaddr_un = uapi::pod_zeroed();
-    addr.sun_family = c::AF_UNIX as u16;
     let name = format!("wayland-{}", id);
     let path = format!("{}/{}", xrd, name);
     let lock_path = format!("{}.lock", path);
-    if path.len() + 1 > addr.sun_path.len() {
-        return Err(AcceptorErrorType::XrdTooLong(xrd.to_string()));
-    }
-    let lock_fd = match uapi::open(&*lock_path, c::O_CREAT | c::O_CLOEXEC | c::O_RDWR, 0o644) {
+    let addr = rustix::net::SocketAddrUnix::new(path.as_str())
+        .map_err(|_| AcceptorErrorType::XrdTooLong(xrd.to_string()))?;
+    let lock_fd = match rustix::fs::open(
+        &lock_path,
+        rustix::fs::OFlags::CREATE | rustix::fs::OFlags::CLOEXEC | rustix::fs::OFlags::RDWR,
+        rustix::fs::Mode::from_bits_truncate(0o644),
+    ) {
         Ok(l) => l,
         Err(e) => return Err(AcceptorErrorType::OpenLockFile(e.into())),
     };
-    if let Err(e) = uapi::flock(lock_fd.raw(), c::LOCK_EX | c::LOCK_NB) {
+    if let Err(e) = rustix::fs::flock(&lock_fd, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
         return Err(AcceptorErrorType::LockLockFile(e.into()));
     }
-    match uapi::lstat(&*path) {
+    match rustix::fs::lstat(&path) {
         Ok(_) => {
-            let _ = uapi::unlink(&*path);
+            let _ = rustix::fs::unlink(&path);
         }
-        Err(Errno(c::ENOENT)) => {}
+        Err(rustix::io::Errno::NOENT) => {}
         Err(e) => return Err(AcceptorErrorType::SocketStat(e.into())),
     }
-    let sun_path = uapi::as_bytes_mut(&mut addr.sun_path[..]);
-    sun_path[..path.len()].copy_from_slice(path.as_bytes());
-    sun_path[path.len()] = 0;
-    if let Err(e) = uapi::bind(socket.as_raw_fd(), &addr) {
+    if let Err(e) = rustix::net::bind(socket, &addr) {
         return Err(AcceptorErrorType::BindFailed(e.into()));
     }
-    Ok(lock_fd.into())
+    Ok(lock_fd)
 }

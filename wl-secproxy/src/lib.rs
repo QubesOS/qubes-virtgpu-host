@@ -212,7 +212,7 @@ impl SecProxy {
     ///
     /// Call [`SecProxy::before_poll`] before going to sleep on this fd, then
     /// [`SecProxy::dispatch_available`] when it becomes readable.
-    pub fn poll_fd(&self) -> &Rc<OwnedFd> {
+    pub fn poll_fd(&self) -> std::os::fd::RawFd {
         self.state.poll_fd()
     }
 

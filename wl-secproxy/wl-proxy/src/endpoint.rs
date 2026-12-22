@@ -12,7 +12,7 @@ use {
         collections::{HashMap, VecDeque},
         error::Error,
         fmt::{Display, Formatter},
-        os::fd::{AsRawFd, OwnedFd},
+        os::fd::{AsFd, OwnedFd},
         rc::Rc,
     },
     thiserror::Error,
@@ -118,7 +118,7 @@ impl Endpoint {
     pub(crate) fn flush(&self) -> Result<FlushResult, EndpointError> {
         self.outgoing
             .borrow_mut()
-            .flush(self.socket.as_raw_fd())
+            .flush(self.socket.as_fd())
             .map_err(EndpointError::Flush)
     }
 
@@ -141,7 +141,7 @@ impl Endpoint {
                 return Ok(());
             }
             let msg = trans::read_message(
-                self.socket.as_raw_fd(),
+                self.socket.as_fd(),
                 &mut may_read_from_socket,
                 buffer,
                 fds,

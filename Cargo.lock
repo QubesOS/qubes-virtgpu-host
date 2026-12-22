@@ -383,12 +383,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lazy_static"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
-
-[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -901,32 +895,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "uapi"
-version = "0.2.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb8320ab1373fa204a09cf43bdd4dfbfff9baceaa0cdf8094457d2970b078844"
-dependencies = [
- "cc",
- "cfg-if",
- "libc",
- "uapi-proc",
-]
-
-[[package]]
-name = "uapi-proc"
-version = "0.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e194673ba0ac02f578bd42c15ee5b55d91ec568773d992d2f9024229c58f387"
-dependencies = [
- "lazy_static",
- "libc",
- "proc-macro2",
- "quote",
- "regex",
- "syn 3.0.3",
-]
-
-[[package]]
 name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1080,9 +1048,10 @@ dependencies = [
  "log",
  "parking_lot",
  "run-on-drop",
+ "rustix",
  "smallvec",
  "thiserror 2.0.20",
- "uapi",
+ "vmm-sys-util",
 ]
 
 [[package]]

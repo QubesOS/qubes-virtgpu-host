@@ -37,7 +37,7 @@ pub(crate) mod prelude {
 #[cfg(feature = "logging")]
 mod logging {
     pub use std::os::fd::AsRawFd;
-    use {debug_fn::debug_fn, std::fmt::Display, uapi::c};
+    use {debug_fn::debug_fn, std::fmt::Display};
 
     pub(crate) fn debug_array(array: &[u8]) -> impl Display + use<'_> {
         debug_fn(move |fmt| {
@@ -54,11 +54,7 @@ mod logging {
 
     #[inline]
     pub(crate) fn time_since_epoch() -> (u32, u16) {
-        let mut ts = c::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        let _ = uapi::clock_gettime(c::CLOCK_REALTIME, &mut ts);
+        let ts = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
         let sec = ts.tv_sec as u64;
         let nsec = ts.tv_nsec as u64;
         let time = sec.wrapping_mul(1_000_000).wrapping_add(nsec / 1_000) as u32;
@@ -145,7 +141,7 @@ where
     }
     let start = offset;
     offset += words;
-    let bytes = &uapi::as_bytes(&msg[start..])[..len];
+    let bytes = &crate::utils::bytes::as_bytes(&msg[start..])[..len];
     if bytes.is_empty() {
         T::null_string(offset, name)
     } else {
@@ -173,6 +169,6 @@ pub(crate) fn parse_array<'a>(
     }
     let start = offset;
     offset += words;
-    let array = &uapi::as_bytes(&msg[start..])[..len];
+    let array = &crate::utils::bytes::as_bytes(&msg[start..])[..len];
     Ok((array, offset))
 }

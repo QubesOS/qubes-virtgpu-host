@@ -19,7 +19,6 @@ use {
         rc::Rc,
         str::FromStr,
     },
-    uapi::c::{self, sockaddr_un},
 };
 
 /// A builder for a [`State`].
@@ -77,9 +76,11 @@ impl StateBuilder {
                     .ok()
                     .and_then(|s| i32::from_str(s).ok())
                     .ok_or(StateErrorKind::WaylandSocketNotNumber)?;
-                let flags = uapi::fcntl_getfd(fd)
+                // SAFETY: The fd comes from the WAYLAND_SOCKET environment variable.
+                let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+                let flags = rustix::io::fcntl_getfd(borrowed)
                     .map_err(|e| StateErrorKind::WaylandSocketGetFd(e.into()))?;
-                uapi::fcntl_setfd(fd, flags | c::FD_CLOEXEC)
+                rustix::io::fcntl_setfd(borrowed, flags | rustix::io::FdFlags::CLOEXEC)
                     .map_err(|e| StateErrorKind::WaylandSocketSetFd(e.into()))?;
                 // SAFETY: This is unsound.
                 let fd = unsafe {
@@ -103,21 +104,18 @@ impl StateBuilder {
                 };
                 name = format!("{xrd}/{name}");
             }
-            let mut addr = sockaddr_un {
-                sun_family: c::AF_UNIX as u16,
-                sun_path: [0; 108],
-            };
-            if name.len() > addr.sun_path.len() - 1 {
-                return Err(StateErrorKind::SocketPathTooLong.into());
-            }
-            let sun_path = uapi::as_bytes_mut(&mut addr.sun_path[..]);
-            sun_path[..name.len()].copy_from_slice(name.as_bytes());
-            sun_path[name.len()] = 0;
-            let socket = uapi::socket(c::AF_UNIX, c::SOCK_STREAM | c::SOCK_CLOEXEC, 0)
-                .map_err(|e| StateErrorKind::CreateSocket(e.into()))?;
-            uapi::connect(socket.raw(), &addr)
+            let addr = rustix::net::SocketAddrUnix::new(name.as_str())
+                .map_err(|_| StateErrorKind::SocketPathTooLong)?;
+            let socket = rustix::net::socket_with(
+                rustix::net::AddressFamily::UNIX,
+                rustix::net::SocketType::STREAM,
+                rustix::net::SocketFlags::CLOEXEC,
+                None,
+            )
+            .map_err(|e| StateErrorKind::CreateSocket(e.into()))?;
+            rustix::net::connect(&socket, &addr)
                 .map_err(|e| StateErrorKind::Connect(name.to_string(), e.into()))?;
-            Some(Rc::new(socket.into()))
+            Some(Rc::new(socket))
         };
         let mut endpoints = HashMap::new();
         let mut server = None;
@@ -134,9 +132,11 @@ impl StateBuilder {
             );
             server = Some(s);
         }
-        let unsuspend_fd = uapi::eventfd(0, c::EFD_CLOEXEC | c::EFD_NONBLOCK)
-            .map(Into::into)
-            .map_err(|e| StateErrorKind::CreateEventfd(e.into()))?;
+        let unsuspend_fd = rustix::event::eventfd(
+            0,
+            rustix::event::EventfdFlags::CLOEXEC | rustix::event::EventfdFlags::NONBLOCK,
+        )
+        .map_err(|e| StateErrorKind::CreateEventfd(e.into()))?;
         endpoints.insert(StaticPollableIds::Unsuspend as u64, Pollable::Unsuspend);
         let poller = Poller::new().map_err(StateErrorKind::PollError)?;
         #[cfg(feature = "logging")]
@@ -185,7 +185,7 @@ impl StateBuilder {
             #[cfg(feature = "logging")]
             log_writer: RefCell::new(std::io::BufWriter::with_capacity(
                 1024,
-                uapi::Fd::new(c::STDERR_FILENO),
+                std::io::stderr(),
             )),
             global_lock_held: Default::default(),
             object_stash: Default::default(),

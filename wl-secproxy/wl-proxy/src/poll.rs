@@ -1,14 +1,11 @@
 use {
-    error_reporter::Report,
     std::{
         io,
-        os::fd::{AsRawFd, BorrowedFd, OwnedFd},
-        rc::Rc,
+        os::fd::{AsRawFd, BorrowedFd, RawFd},
     },
     thiserror::Error,
-    uapi::{Errno, c},
+    vmm_sys_util::epoll::{ControlOperation, Epoll, EpollEvent, EventSet},
 };
-
 
 #[derive(Debug, Error)]
 pub(crate) enum PollError {
@@ -24,14 +21,9 @@ pub(crate) enum PollError {
 
 pub(crate) const MAX_EVENTS: usize = 16;
 
-pub(crate) const READABLE: u32 = c::EPOLLIN as u32;
-pub(crate) const WRITABLE: u32 = c::EPOLLOUT as u32;
-pub(crate) const ERROR: u32 = (c::EPOLLERR | c::EPOLLHUP) as u32;
-
-const ONESHOT: u32 = c::EPOLLONESHOT as u32;
-const ET: u32 = c::EPOLLET as u32;
-
-const ALL: u32 = READABLE | WRITABLE | ERROR | ONESHOT | ET;
+pub(crate) const READABLE: u32 = EventSet::IN.bits();
+pub(crate) const WRITABLE: u32 = EventSet::OUT.bits();
+pub(crate) const ERROR: u32 = EventSet::ERROR.bits() | EventSet::HANG_UP.bits();
 
 #[derive(Copy, Clone, Default)]
 pub(crate) struct PollEvent {
@@ -40,71 +32,57 @@ pub(crate) struct PollEvent {
 }
 
 pub(crate) struct Poller {
-    epoll: Rc<OwnedFd>,
+    epoll: Epoll,
 }
 
 impl Poller {
     pub(crate) fn new() -> Result<Self, PollError> {
-        let epoll =
-            uapi::epoll_create1(c::EPOLL_CLOEXEC).map_err(|e| PollError::Create(e.into()))?;
         Ok(Self {
-            epoll: Rc::new(epoll.into()),
+            epoll: Epoll::new().map_err(PollError::Create)?,
         })
     }
 
-    pub(crate) fn fd(&self) -> &Rc<OwnedFd> {
-        &self.epoll
+    pub(crate) fn fd(&self) -> RawFd {
+        self.epoll.as_raw_fd()
     }
 
     pub(crate) fn read_events(
         &self,
-        timeout: c::c_int,
+        timeout: i32,
         events: &mut [PollEvent; MAX_EVENTS],
     ) -> Result<usize, PollError> {
-        loop {
-            let mut epe = [c::epoll_event { events: 0, u64: 0 }; MAX_EVENTS];
-            let res = uapi::epoll_wait(self.epoll.as_raw_fd(), &mut epe, timeout);
-            let n = match res {
-                Ok(n) => n,
-                Err(Errno(c::EINTR)) => continue,
-                Err(e) => return Err(PollError::Read(e.into())),
-            };
-            for i in 0..n {
-                let epe = &epe[i];
-                let ev = &mut events[i];
-                ev.u64 = epe.u64;
-                ev.events = epe.events & ALL;
+        let mut epe = [EpollEvent::default(); MAX_EVENTS];
+        let n = loop {
+            match self.epoll.wait(timeout, &mut epe) {
+                Ok(n) => break n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(PollError::Read(e)),
             }
-            return Ok(n);
+        };
+        for (i, ev) in events.iter_mut().enumerate().take(n) {
+            ev.u64 = epe[i].data();
+            ev.events = epe[i].events() & (READABLE | WRITABLE | ERROR);
         }
+        Ok(n)
     }
 
     pub(crate) fn register(&self, id: u64, fd: BorrowedFd<'_>) -> Result<(), PollError> {
-        let event = c::epoll_event {
-            events: ONESHOT,
-            u64: id,
-        };
-        uapi::epoll_ctl(
-            self.epoll.as_raw_fd(),
-            c::EPOLL_CTL_ADD,
-            fd.as_raw_fd(),
-            Some(&event),
-        )
-        .map_err(|e| PollError::Add(e.into()))
+        self.epoll
+            .ctl(
+                ControlOperation::Add,
+                fd.as_raw_fd(),
+                EpollEvent::new(EventSet::ONE_SHOT, id),
+            )
+            .map_err(PollError::Add)
     }
 
     pub(crate) fn unregister(&self, fd: BorrowedFd<'_>) {
-        let res = uapi::epoll_ctl(
-            self.epoll.as_raw_fd(),
-            c::EPOLL_CTL_DEL,
+        if let Err(e) = self.epoll.ctl(
+            ControlOperation::Delete,
             fd.as_raw_fd(),
-            None,
-        );
-        if let Err(e) = res {
-            log::warn!(
-                "Could not remove a file descriptor from epoll: {}",
-                Report::new(io::Error::from(e)),
-            );
+            EpollEvent::default(),
+        ) {
+            log::warn!("Could not remove a file descriptor from epoll: {e}");
         }
     }
 
@@ -114,17 +92,14 @@ impl Poller {
         fd: BorrowedFd<'_>,
         events: u32,
     ) -> Result<(), PollError> {
-        let event = c::epoll_event {
-            events: events | ONESHOT,
-            u64: id,
-        };
-        uapi::epoll_ctl(
-            self.epoll.as_raw_fd(),
-            c::EPOLL_CTL_MOD,
-            fd.as_raw_fd(),
-            Some(&event),
-        )
-        .map_err(|e| PollError::Update(e.into()))
+        let es = EventSet::from_bits_truncate(events) | EventSet::ONE_SHOT;
+        self.epoll
+            .ctl(
+                ControlOperation::Modify,
+                fd.as_raw_fd(),
+                EpollEvent::new(es, id),
+            )
+            .map_err(PollError::Update)
     }
 
     pub(crate) fn register_edge_triggered(
@@ -133,16 +108,13 @@ impl Poller {
         fd: BorrowedFd<'_>,
         events: u32,
     ) -> Result<(), PollError> {
-        let event = c::epoll_event {
-            events: events | ET,
-            u64: id,
-        };
-        uapi::epoll_ctl(
-            self.epoll.as_raw_fd(),
-            c::EPOLL_CTL_ADD,
-            fd.as_raw_fd(),
-            Some(&event),
-        )
-        .map_err(|e| PollError::Add(e.into()))
+        let es = EventSet::from_bits_truncate(events) | EventSet::EDGE_TRIGGERED;
+        self.epoll
+            .ctl(
+                ControlOperation::Add,
+                fd.as_raw_fd(),
+                EpollEvent::new(es, id),
+            )
+            .map_err(PollError::Add)
     }
 }

@@ -1,16 +1,13 @@
 use {
-    isnt::std_1::primitive::IsntSliceExt,
-    smallvec::SmallVec,
+    crate::utils::bytes::{as_bytes, as_bytes_mut},
     std::{
         collections::VecDeque,
         io,
         mem::{self, MaybeUninit},
-        os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+        os::fd::{AsFd, BorrowedFd, OwnedFd},
         rc::Rc,
-        slice,
     },
     thiserror::Error,
-    uapi::{Errno, Msghdr, MsghdrMut, c, sockaddr_none_mut, sockaddr_none_ref},
 };
 
 
@@ -79,7 +76,7 @@ pub enum TransError {
 }
 
 pub(crate) fn read_message<'a>(
-    socket: RawFd,
+    socket: BorrowedFd<'_>,
     may_read_from_socket: &mut bool,
     buffer: &'a mut InputBuffer,
     fds: &mut VecDeque<Rc<OwnedFd>>,
@@ -112,7 +109,7 @@ pub(crate) fn read_message<'a>(
     let size_words = size / WORD_SIZE;
     if buffer.valid_from_word + size_words > BUFFER_LEN {
         let start = buffer.valid_from_word * WORD_SIZE;
-        let buf = uapi::as_bytes_mut(&mut buffer.buffer);
+        let buf = as_bytes_mut(&mut buffer.buffer);
         buf.copy_within(start..start + buffer.valid_bytes, 0);
         buffer.valid_from_word = 0;
     };
@@ -132,39 +129,30 @@ pub(crate) fn read_message<'a>(
 }
 
 fn read_from_socket(
-    fd: RawFd,
+    fd: BorrowedFd<'_>,
     buffer: &mut InputBuffer,
     fds: &mut VecDeque<Rc<OwnedFd>>,
 ) -> Result<(), TransError> {
-    let mut iovec =
-        &mut uapi::as_bytes_mut(&mut buffer.buffer[buffer.valid_from_word..])[buffer.valid_bytes..];
-    let mut control_buf = [0u8; 128];
-    let mut header = MsghdrMut {
-        iov: slice::from_mut(&mut iovec),
-        control: Some(&mut control_buf),
-        name: sockaddr_none_mut(),
-        flags: 0,
+    let iovec = &mut as_bytes_mut(&mut buffer.buffer[buffer.valid_from_word..])
+        [buffer.valid_bytes..];
+    let mut iov = [io::IoSliceMut::new(iovec)];
+    let mut control_buf = [MaybeUninit::uninit(); 128];
+    let mut control = rustix::net::RecvAncillaryBuffer::new(&mut control_buf);
+    let msg = match rustix::net::recvmsg(
+        fd,
+        &mut iov,
+        &mut control,
+        rustix::net::RecvFlags::CMSG_CLOEXEC | rustix::net::RecvFlags::DONTWAIT,
+    ) {
+        Ok(m) => m,
+        Err(rustix::io::Errno::AGAIN) => return Ok(()),
+        Err(e) => return Err(TransError::ReadFromSocket(e.into())),
     };
-    let (init, _, mut control) =
-        match uapi::recvmsg(fd, &mut header, c::MSG_CMSG_CLOEXEC | c::MSG_DONTWAIT) {
-            Ok(r) => r,
-            Err(e) if e.0 == c::EAGAIN => return Ok(()),
-            Err(e) => {
-                return Err(TransError::ReadFromSocket(io::Error::from_raw_os_error(
-                    e.0,
-                )));
-            }
-        };
-    buffer.valid_bytes += init.len();
-    while control.is_not_empty() {
-        let (_, hdr, data) = uapi::cmsg_read(&mut control).unwrap();
-        if hdr.cmsg_level != c::SOL_SOCKET || hdr.cmsg_type != c::SCM_RIGHTS {
-            continue;
-        }
-        for fd in uapi::pod_iter::<RawFd, _>(data).unwrap() {
-            // SAFETY: The kernel guarantees that fd is valid
-            unsafe {
-                fds.push_back(Rc::new(OwnedFd::from_raw_fd(fd)));
+    buffer.valid_bytes += msg.bytes;
+    for cmsg in control.drain() {
+        if let rustix::net::RecvAncillaryMessage::ScmRights(iter) = cmsg {
+            for fd in iter {
+                fds.push_back(Rc::new(fd));
             }
         }
     }
@@ -172,7 +160,7 @@ fn read_from_socket(
 }
 
 pub(crate) fn flush_buffer(
-    socket: RawFd,
+    socket: BorrowedFd<'_>,
     buffer: &mut OutputBuffer,
 ) -> Result<FlushResult, TransError> {
     loop {
@@ -185,7 +173,7 @@ pub(crate) fn flush_buffer(
     }
 }
 
-fn write_to_socket(socket: RawFd, buffer: &mut OutputBuffer) -> Result<FlushResult, TransError> {
+fn write_to_socket(socket: BorrowedFd<'_>, buffer: &mut OutputBuffer) -> Result<FlushResult, TransError> {
     let start = buffer.valid_from_byte;
     let mut end = buffer.valid_to_byte;
     let mut fd_offset = None;
@@ -197,34 +185,30 @@ fn write_to_socket(socket: RawFd, buffer: &mut OutputBuffer) -> Result<FlushResu
     if let Some(fdo) = buffer.fd_offsets.front() {
         end = fdo.offset_bytes;
     }
-    let mut control_buf = SmallVec::<[MaybeUninit<u8>; 128]>::new();
-    let mut control = None;
-    if let Some(fdo) = &fd_offset {
-        let data_len = size_of::<RawFd>() * fdo.num_fds;
-        let cmsg_space = uapi::cmsg_space(data_len);
-        control_buf.reserve_exact(cmsg_space);
-        // SAFETY: control_buf contains only MaybeUninit elements.
-        unsafe {
-            control_buf.set_len(cmsg_space);
-        }
-        let mut hdr: c::cmsghdr = uapi::pod_zeroed();
-        hdr.cmsg_level = c::SOL_SOCKET;
-        hdr.cmsg_type = c::SCM_RIGHTS;
-        let mut fds = SmallVec::<[RawFd; 128 / 4]>::new();
-        for fd in buffer.fds.iter().take(fdo.num_fds) {
-            fds.push(fd.as_raw_fd());
-        }
-        let mut buf = &mut control_buf[..];
-        uapi::cmsg_write(&mut buf, hdr, &fds[..]).unwrap();
-        control = Some(&control_buf[..]);
+    let mut control_buf = [MaybeUninit::uninit(); 128];
+    let mut control = rustix::net::SendAncillaryBuffer::new(&mut control_buf);
+    let fds: Vec<BorrowedFd> = fd_offset
+        .as_ref()
+        .map(|fdo| {
+            buffer
+                .fds
+                .iter()
+                .take(fdo.num_fds)
+                .map(|fd| fd.as_fd())
+                .collect()
+        })
+        .unwrap_or_default();
+    if !fds.is_empty() {
+        control.push(rustix::net::SendAncillaryMessage::ScmRights(&fds));
     }
-    let buf = &uapi::as_bytes(&buffer.buffer[..])[start..end];
-    let msghdr = Msghdr {
-        iov: slice::from_ref(&buf),
-        control,
-        name: sockaddr_none_ref(),
-    };
-    match uapi::sendmsg(socket, &msghdr, c::MSG_NOSIGNAL | c::MSG_DONTWAIT) {
+    let buf = &as_bytes(&buffer.buffer[..])[start..end];
+    let iov = [io::IoSlice::new(buf)];
+    match rustix::net::sendmsg(
+        socket,
+        &iov,
+        &mut control,
+        rustix::net::SendFlags::NOSIGNAL | rustix::net::SendFlags::DONTWAIT,
+    ) {
         Ok(n) => {
             if let Some(fdo) = fd_offset {
                 buffer.fds.drain(..fdo.num_fds);
@@ -232,15 +216,16 @@ fn write_to_socket(socket: RawFd, buffer: &mut OutputBuffer) -> Result<FlushResu
             buffer.valid_from_byte += n;
             Ok(FlushResult::Done)
         }
-        Err(e) if e.0 == c::EAGAIN => {
+        Err(rustix::io::Errno::AGAIN) => {
             if let Some(fdo) = fd_offset {
                 buffer.fd_offsets.push_front(fdo);
             }
             Ok(FlushResult::Blocked)
         }
-        Err(Errno(c::ECONNRESET)) => Err(TransError::Closed),
-        Err(Errno(c::EPIPE)) => Err(TransError::Closed),
-        Err(e) => Err(TransError::WriteToSocket(io::Error::from_raw_os_error(e.0))),
+        Err(rustix::io::Errno::CONNRESET) | Err(rustix::io::Errno::PIPE) => {
+            Err(TransError::Closed)
+        }
+        Err(e) => Err(TransError::WriteToSocket(e.into())),
     }
 }
 
@@ -318,7 +303,7 @@ impl OutputSwapchain {
         self.pending.back_mut().unwrap().formatter().unwrap()
     }
 
-    pub(crate) fn flush(&mut self, fd: RawFd) -> Result<FlushResult, TransError> {
+    pub(crate) fn flush(&mut self, fd: BorrowedFd<'_>) -> Result<FlushResult, TransError> {
         while let Some(buf) = self.pending.front_mut() {
             match flush_buffer(fd, buf)? {
                 FlushResult::Done => {

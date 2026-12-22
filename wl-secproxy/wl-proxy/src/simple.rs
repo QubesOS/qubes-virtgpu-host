@@ -21,7 +21,6 @@ use {
         thread,
     },
     thiserror::Error,
-    uapi::raise,
 };
 
 /// A simple proxy server that spawns a thread for each client.
@@ -177,7 +176,9 @@ impl SimpleCommandExt for Command {
                     exit(code);
                 }
                 if let Some(signal) = e.signal() {
-                    let _ = raise(signal);
+                    // SAFETY: The signal number comes from the OS wait status.
+                    let sig = unsafe { rustix::process::Signal::from_raw_unchecked(signal) };
+                    let _ = rustix::process::kill_process(rustix::process::getpid(), sig);
                     exit(1);
                 }
                 eprintln!("Child terminated with neither a signal nor an exit code");

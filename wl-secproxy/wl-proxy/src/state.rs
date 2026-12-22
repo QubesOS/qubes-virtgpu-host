@@ -23,7 +23,7 @@ use {
         cell::{Cell, RefCell},
         collections::HashMap,
         io::{self, pipe},
-        os::fd::{AsFd, AsRawFd, OwnedFd},
+        os::fd::{AsFd, OwnedFd},
         rc::{Rc, Weak},
         sync::{
             Arc,
@@ -32,7 +32,6 @@ use {
         time::Duration,
     },
     thiserror::Error,
-    uapi::c,
 };
 pub use {
     builder::StateBuilder,
@@ -170,7 +169,7 @@ pub struct State {
     #[cfg(feature = "logging")]
     pub(crate) log_prefix: String,
     #[cfg(feature = "logging")]
-    log_writer: RefCell<io::BufWriter<uapi::Fd>>,
+    log_writer: RefCell<io::BufWriter<io::Stderr>>,
     global_lock_held: Cell<bool>,
     pub(crate) object_stash: Stash<Rc<dyn Object>>,
     pub(crate) forward_to_client: Cell<bool>,
@@ -394,7 +393,7 @@ impl State {
             return;
         }
         if !self.unsuspend_triggered.get() {
-            if let Err(e) = uapi::eventfd_write(self.unsuspend_fd.as_raw_fd(), 1) {
+            if let Err(e) = rustix::io::write(&self.unsuspend_fd, &1u64.to_ne_bytes()) {
                 log::error!(
                     "Could not write to eventfd: {}",
                     Report::new(io::Error::from(e)),
@@ -442,7 +441,7 @@ impl State {
         self.has_flushable_endpoints.set(true);
     }
 
-    fn wait_for_work(&self, _: &HandlerLock<'_>, mut timeout: c::c_int) -> Result<(), StateError> {
+    fn wait_for_work(&self, _: &HandlerLock<'_>, mut timeout: i32) -> Result<(), StateError> {
         self.check_destroyed()?;
         let mut events = [PollEvent::default(); poll::MAX_EVENTS];
         let pollables = &mut *self.pollables.borrow_mut();
@@ -649,7 +648,7 @@ impl State {
     /// [`Self::before_poll`] should be used before going to sleep.
     ///
     /// This function always returns the same file descriptor.
-    pub fn poll_fd(&self) -> &Rc<OwnedFd> {
+    pub fn poll_fd(&self) -> std::os::fd::RawFd {
         self.poller.fd()
     }
 
@@ -739,14 +738,15 @@ impl State {
     ///
     /// The [`StateHandler::new_client`] callback will not be invoked.
     pub fn connect(self: &Rc<Self>) -> Result<(Rc<Client>, OwnedFd), StateError> {
-        let (server_fd, client_fd) = uapi::socketpair(
-            c::AF_UNIX,
-            c::SOCK_STREAM | c::SOCK_NONBLOCK | c::SOCK_CLOEXEC,
-            0,
+        let (server_fd, client_fd) = rustix::net::socketpair(
+            rustix::net::AddressFamily::UNIX,
+            rustix::net::SocketType::STREAM,
+            rustix::net::SocketFlags::NONBLOCK | rustix::net::SocketFlags::CLOEXEC,
+            None,
         )
         .map_err(|e| StateErrorKind::Socketpair(e.into()))?;
-        let client = self.create_client(None, &Rc::new(server_fd.into()))?;
-        Ok((client, client_fd.into()))
+        let client = self.create_client(None, &Rc::new(server_fd))?;
+        Ok((client, client_fd))
     }
 
     /// Creates a new connection to this proxy from an existing socket.
