@@ -471,17 +471,29 @@ impl WpViewportHandler for ClientWpViewport {
             self.surface
         );
         let mut surf_handler = self.surface.get_handler_mut::<ClientWlSurface>();
-        surf_handler.wp_src_size = Some((
-            width.to_i32_round_towards_nearest(),
-            height.to_i32_round_towards_nearest(),
-        ));
+        if x == Fixed::from_f64_lossy(-1.0)
+            && y == Fixed::from_f64_lossy(-1.0)
+            && width == Fixed::from_f64_lossy(-1.0)
+            && height == Fixed::from_f64_lossy(-1.0)
+        {
+            surf_handler.wp_src_size = None;
+        } else {
+            surf_handler.wp_src_size = Some((
+                width.to_i32_round_towards_nearest(),
+                height.to_i32_round_towards_nearest(),
+            ));
+        }
         slf.send_set_source(x, y, width, height);
     }
 
     fn handle_set_destination(&mut self, slf: &Rc<WpViewport>, width: i32, height: i32) {
         log::debug!("surface {:?} WP dest {width}x{height}", self.surface);
         let mut surf_handler = self.surface.get_handler_mut::<ClientWlSurface>();
-        surf_handler.wp_dest_size = Some((width, height));
+        if width == -1 && height == -1 {
+            surf_handler.wp_dest_size = None;
+        } else {
+            surf_handler.wp_dest_size = Some((width, height));
+        }
         slf.send_set_destination(width, height);
     }
 }
