@@ -37,19 +37,27 @@ pub(crate) mod prelude {
 #[cfg(feature = "logging")]
 mod logging {
     pub use std::os::fd::AsRawFd;
-    use {debug_fn::debug_fn, std::fmt::Display};
+    use std::fmt::{Display, Formatter, Result as FmtResult};
 
-    pub(crate) fn debug_array(array: &[u8]) -> impl Display + use<'_> {
-        debug_fn(move |fmt| {
-            fmt.write_str("0x")?;
-            if array.is_empty() {
-                return fmt.write_str("0");
+    struct DebugArray<'a> {
+        array: &'a [u8],
+    }
+
+    impl Display for DebugArray<'_> {
+        fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+            f.write_str("0x")?;
+            if self.array.is_empty() {
+                return f.write_str("0");
             }
-            for b in array {
-                write!(fmt, "{:02x}", b)?;
+            for b in self.array {
+                write!(f, "{:02x}", b)?;
             }
             Ok(())
-        })
+        }
+    }
+
+    pub(crate) fn debug_array(array: &[u8]) -> impl Display + use<'_> {
+        DebugArray { array }
     }
 
     #[inline]

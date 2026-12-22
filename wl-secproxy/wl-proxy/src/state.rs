@@ -18,7 +18,7 @@ use {
         },
     },
     error_reporter::Report,
-    run_on_drop::on_drop,
+    crate::utils::on_drop::OnDrop,
     std::{
         cell::{Cell, RefCell},
         collections::HashMap,
@@ -618,7 +618,7 @@ impl State {
         let timeout = timeout
             .and_then(|t| t.as_millis().try_into().ok())
             .unwrap_or(-1);
-        let destroy_on_error = on_drop(|| self.destroy());
+        let destroy_on_error = OnDrop::new(|| self.destroy());
         if timeout != 0 {
             did_work |= self.flush_locked(&lock)?;
         }
@@ -672,7 +672,7 @@ impl State {
     /// ```
     pub fn before_poll(&self) -> Result<(), StateError> {
         let lock = self.acquire_handler_lock()?;
-        let destroy_on_error = on_drop(|| self.destroy());
+        let destroy_on_error = OnDrop::new(|| self.destroy());
         self.flush_locked(&lock)?;
         destroy_on_error.forget();
         Ok(())

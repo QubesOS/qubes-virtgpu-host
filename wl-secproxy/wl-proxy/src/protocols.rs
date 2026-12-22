@@ -493,8 +493,7 @@ mod all_types {
     }
 }
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq, linearize::Linearize)]
-#[linearize(const)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum ObjectInterface {
     /// wl_buffer
     WlBuffer,

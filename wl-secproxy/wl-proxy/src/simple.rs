@@ -9,7 +9,7 @@ use {
         utils::env::WAYLAND_DISPLAY,
     },
     error_reporter::Report,
-    run_on_drop::on_drop,
+    crate::utils::on_drop::OnDrop,
     std::{
         collections::HashMap,
         io,
@@ -77,7 +77,7 @@ impl SimpleProxy {
         let destructors = Mutex::new(Some(HashMap::new()));
         let destructors = &destructors;
         let err = thread::scope(|s| {
-            let _stop_all_proxies = on_drop(|| *destructors.lock().unwrap() = None);
+            let _stop_all_proxies = OnDrop::new(|| *destructors.lock().unwrap() = None);
             loop {
                 let socket = match self.acceptor.accept() {
                     Ok(s) => s.expect("blocking acceptor returned None"),
@@ -112,7 +112,7 @@ impl SimpleProxy {
                                 return;
                             }
                         }
-                        let _remove_destructor = on_drop(|| {
+                        let _remove_destructor = OnDrop::new(|| {
                             if let Some(des) = &mut *destructors.lock().unwrap() {
                                 des.remove(&id);
                             }

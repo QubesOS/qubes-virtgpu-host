@@ -7,7 +7,6 @@ use {
         state::{EndpointWithClient, Pollable, State, StateError, StateErrorKind},
         utils::env::{WAYLAND_DISPLAY, WAYLAND_SOCKET, WL_PROXY_DEBUG, XDG_RUNTIME_DIR},
     },
-    linearize::Linearize,
     std::{
         cell::{Cell, RefCell},
         collections::HashMap,
@@ -36,10 +35,15 @@ enum Server {
     DisplayName(String),
 }
 
-#[derive(Copy, Clone, Linearize)]
+#[derive(Copy, Clone)]
+#[repr(u64)]
 pub(crate) enum StaticPollableIds {
-    Server,
-    Unsuspend,
+    Server = 0,
+    Unsuspend = 1,
+}
+
+impl StaticPollableIds {
+    pub(crate) const LENGTH: u64 = 2;
 }
 
 impl StateBuilder {
@@ -141,25 +145,25 @@ impl StateBuilder {
         let poller = Poller::new().map_err(StateErrorKind::PollError)?;
         #[cfg(feature = "logging")]
         let log_prefix = {
-            use {crate::utils::env::WL_PROXY_PREFIX, isnt::std_1::string::IsntStringExt};
+            use crate::utils::env::WL_PROXY_PREFIX;
             let mut log_prefix = String::new();
             if let Ok(prefix) = var(WL_PROXY_PREFIX) {
                 log_prefix = prefix;
             }
-            if self.log_prefix.is_not_empty() {
-                if log_prefix.is_not_empty() {
+            if !self.log_prefix.is_empty() {
+                if !log_prefix.is_empty() {
                     log_prefix.push_str(" ");
                 }
                 log_prefix.push_str(&self.log_prefix);
             }
-            if log_prefix.is_not_empty() {
+            if !log_prefix.is_empty() {
                 log_prefix = format!("{{{}}} ", log_prefix);
             }
             log_prefix
         };
         let state = Rc::new(State {
             poller,
-            next_pollable_id: Cell::new(StaticPollableIds::LENGTH as u64),
+            next_pollable_id: Cell::new(StaticPollableIds::LENGTH),
             server,
             destroyed: Default::default(),
             handler: Default::default(),

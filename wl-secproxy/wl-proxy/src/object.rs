@@ -8,13 +8,12 @@ use {
         protocols::ObjectInterface,
         state::State,
     },
-    debug_fn::debug_fn,
     error_reporter::Report,
     std::{
         any::Any,
         cell::{Cell, RefCell},
         collections::{VecDeque, hash_map::Entry},
-        fmt::{Debug, Display},
+        fmt::{self, Debug, Display, Formatter},
         os::fd::OwnedFd,
         rc::{Rc, Weak},
     },
@@ -641,18 +640,21 @@ pub(crate) enum ObjectErrorKind {
 #[error("{0}")]
 pub(crate) struct StringError(pub String);
 
-fn display_error<'a>(
+struct DisplayError<'a> {
     object: Option<&'a Rc<dyn Object>>,
     server_id: u32,
     error: u32,
-) -> impl Display + use<'a> {
-    debug_fn(move |f| {
-        if let Some(object) = object {
+}
+
+impl Display for DisplayError<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        if let Some(object) = self.object {
             let interface = object.interface().name();
             let unique_id = object.unique_id();
             write!(
                 f,
-                "server sent error {error} on object {interface}#{server_id} (unique id: {unique_id}",
+                "server sent error {} on object {}#{} (unique id: {}",
+                self.error, interface, self.server_id, unique_id,
             )?;
             if let Some(client) = object.client() {
                 write!(f, ", client: {}", client.endpoint.id)?;
@@ -664,9 +666,22 @@ fn display_error<'a>(
         } else {
             write!(
                 f,
-                "server sent error {error} on a deleted object with server id {server_id}",
+                "server sent error {} on a deleted object with server id {}",
+                self.error, self.server_id,
             )?;
         }
         Ok(())
-    })
+    }
+}
+
+fn display_error<'a>(
+    object: Option<&'a Rc<dyn Object>>,
+    server_id: u32,
+    error: u32,
+) -> impl Display + use<'a> {
+    DisplayError {
+        object,
+        server_id,
+        error,
+    }
 }
