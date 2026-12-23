@@ -34,6 +34,8 @@ pub enum ProxyError {
     State(StateError),
     /// An I/O error (e.g. creating a memfd for decoration buffers).
     Io(std::io::Error),
+    /// An environment variable Unicode decoding error.
+    EnvVar(&'static str),
 }
 
 impl fmt::Display for ProxyError {
@@ -41,6 +43,7 @@ impl fmt::Display for ProxyError {
         match self {
             Self::State(e) => write!(f, "wayland proxy state error: {e}"),
             Self::Io(e) => write!(f, "I/O error: {e}"),
+            Self::EnvVar(e) => write!(f, "env var {e} decode error: bad unicode"),
         }
     }
 }
@@ -160,6 +163,34 @@ impl Default for SecProxyConfig {
             background: BgColor::default(),
             thickness: 4,
         }
+    }
+}
+
+fn getenv(key: &'static str) -> Result<Option<String>, ProxyError> {
+    match std::env::var(key) {
+        Ok(x) => Ok(Some(x)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(ProxyError::EnvVar(key)),
+    }
+}
+
+impl SecProxyConfig {
+    /// Reads the configuration from `WL_SECPROXY_*` environment variables,
+    /// falling back to the defaults for variables that are not set.
+    pub fn from_env() -> Result<Self, ProxyError> {
+        let defaults = Self::default();
+        let background = getenv("WL_SECPROXY_BACKGROUND")?
+            .as_deref()
+            .map(BgColor::from_hex)
+            .transpose()?
+            .unwrap_or(defaults.background);
+        let thickness = getenv("WL_SECPROXY_THICKNESS")?
+            .and_then(|x| x.parse::<u8>().ok())
+            .unwrap_or(defaults.thickness);
+        Ok(Self {
+            background,
+            thickness,
+        })
     }
 }
 
@@ -308,6 +339,8 @@ impl VirtualClient {
 ///
 /// This creates a [`wl_proxy::simple::SimpleProxy`] internally and blocks
 /// indefinitely. The `display_handler` factory is called for each new client.
+/// The configuration is read from the `WL_SECPROXY_*` environment variables,
+/// see [`SecProxyConfig::from_env`].
 ///
 /// Returns the display name (e.g. `wayland-1`) via the `SimpleProxy` handle given
 /// to `on_ready` before entering the run loop.

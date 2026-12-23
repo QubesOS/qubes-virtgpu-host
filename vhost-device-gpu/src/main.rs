@@ -72,14 +72,6 @@ pub struct GpuFlagsArgs {
     /// Disable the Wayland security proxy and connect directly to the compositor
     #[clap(long)]
     pub no_proxy: bool,
-
-    /// Decoration background color as #rrggbbaa (default: #8ff0a4fa)
-    #[clap(long, value_name = "COLOR")]
-    pub background: Option<String>,
-
-    /// Decoration border thickness in pixels (default: 4)
-    #[clap(long, value_name = "N")]
-    pub thickness: Option<u8>,
 }
 
 pub fn config_from_args(
@@ -102,17 +94,8 @@ pub fn config_from_args(
     let factory: Option<WaylandProxyFactory> = if args.flags.no_proxy {
         None
     } else {
-        let defaults = wl_secproxy::SecProxyConfig::default();
-        let background = match args.flags.background {
-            Some(ref hex) => wl_secproxy::BgColor::from_hex(hex)
-                .map_err(|e| GpuConfigError::InvalidProxyConfig(e.to_string()))?,
-            None => defaults.background,
-        };
-        let config = wl_secproxy::SecProxyConfig {
-            background,
-            thickness: args.flags.thickness.unwrap_or(defaults.thickness),
-        };
         Some(Arc::new(move |path: &std::path::Path| {
+            let config = wl_secproxy::SecProxyConfig::from_env().map_err(|e| e.to_string())?;
             let socket = rustix::net::socket_with(
                 rustix::net::AddressFamily::UNIX,
                 rustix::net::SocketType::STREAM,
