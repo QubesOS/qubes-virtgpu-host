@@ -109,9 +109,13 @@ impl WlSurfaceHandler for ClientWlSurface {
     fn handle_destroy(&mut self, slf: &Rc<WlSurface>) {
         if let Some(xdg_surface) = self.xdg_surface.take()
             && let Ok(mut h) = xdg_surface.try_get_handler_mut::<ClientXdgSurface>()
-            && let Some(deco) = h.deco.take()
         {
-            deco.destroy();
+            if let Some(deco) = h.deco.take() {
+                deco.destroy();
+            }
+            if let Some(ext) = h.ext_deco.take() {
+                ext.destroy();
+            }
         }
         if let Some(parent) = self.parent.take() {
             if let Ok(h) = parent.try_get_handler_mut::<ClientWlSurface>() {
@@ -389,6 +393,16 @@ fn reclamp_tree(
     bbox
 }
 
+fn commit_deco(root: &Rc<WlSurface>, deco: &Rc<Deco>, bounds: Bounds) -> bool {
+    deco.set_union_bounds(cap_bounds(bounds));
+    if let Err(e) = deco.handle_commit() {
+        log::error!("decoration draw failed: {e}");
+        util::fail_closed(root, 1, "decoration draw failed");
+        return false;
+    }
+    true
+}
+
 fn deco_update(
     root: &Rc<WlSurface>,
     root_data: &SurfData,
@@ -400,13 +414,7 @@ fn deco_update(
     let Some(bounds) = reclamp_tree(root, root_data, start, start_h, &mut violated) else {
         return !violated;
     };
-    deco.set_union_bounds(cap_bounds(bounds));
-    if let Err(e) = deco.handle_commit() {
-        log::error!("decoration draw failed: {e}");
-        util::fail_closed(root, 1, "decoration draw failed");
-        return false;
-    }
-    true
+    commit_deco(root, deco, bounds)
 }
 
 /// Recomputes the union bounds of the tree containing `start` and redraws
@@ -421,14 +429,14 @@ fn refresh_deco(start: &Rc<WlSurface>, start_h: &ClientWlSurface) -> bool {
     let Some(xdg_surface) = root_data.xdg_surface.clone() else {
         return true;
     };
-    let Ok(xdg_h) = xdg_surface.try_get_handler_ref::<ClientXdgSurface>() else {
+    let Ok(mut xdg_h) = xdg_surface.try_get_handler_mut::<ClientXdgSurface>() else {
         return true;
     };
-    let Some(deco) = xdg_h.deco.clone() else {
-        return true;
-    };
-    drop(xdg_h);
-    deco_update(&root, &root_data, start, start_h, &deco)
+    if let Some(deco) = xdg_h.deco.clone() {
+        drop(xdg_h);
+        return deco_update(&root, &root_data, start, start_h, &deco);
+    }
+    ext_update(&mut xdg_h, &root, &root_data, start, start_h)
 }
 
 /// Clamps a subsurface position so the subsurface stays within
@@ -732,6 +740,10 @@ impl XdgWmBaseHandler for ClientXdgWmBase {
             deco: None,
             globals: self.globals.clone(),
             surface: surface.clone(),
+            popup_parent: None,
+            host_window_geometry: Cell::new(None),
+            popup_window_geometry_origin: Cell::new(None),
+            ext_deco: None,
         });
         slf.send_get_xdg_surface(id, surface);
     }
@@ -746,12 +758,39 @@ struct ClientXdgSurface {
     globals: Rc<Globals>,
     surface: Rc<WlSurface>,
     deco: Option<Rc<Deco>>,
+    popup_parent: Option<Rc<XdgSurface>>,
+    host_window_geometry: Cell<Option<Bounds>>,
+    /// Popup's window-geometry origin in root-surface-local coordinates,
+    /// set from each xdg_popup.configure.
+    popup_window_geometry_origin: Cell<Option<(i32, i32)>>,
+    ext_deco: Option<Rc<Deco>>,
+}
+
+impl ClientXdgSurface {
+    /// Host window-geometry origin in root-surface-local coordinates.
+    /// Toplevels default to their surface origin when no geometry was set;
+    /// popups report None until their first xdg_popup.configure.
+    fn host_window_geometry_origin(&self) -> Option<(i32, i32)> {
+        if self.popup_parent.is_some() {
+            self.popup_window_geometry_origin.get()
+        } else {
+            Some(
+                self.host_window_geometry
+                    .get()
+                    .map(|g| (g.x, g.y))
+                    .unwrap_or((0, 0)),
+            )
+        }
+    }
 }
 
 impl XdgSurfaceHandler for ClientXdgSurface {
     fn handle_destroy(&mut self, slf: &Rc<XdgSurface>) {
         if let Some(deco) = self.deco.take() {
             deco.destroy();
+        }
+        if let Some(ext) = self.ext_deco.take() {
+            ext.destroy();
         }
         if let Ok(mut h) = self.surface.try_get_handler_mut::<ClientWlSurface>()
             && h.xdg_surface.as_ref().is_some_and(|s| Rc::ptr_eq(s, slf))
@@ -765,7 +804,10 @@ impl XdgSurfaceHandler for ClientXdgSurface {
         if let Some(old) = self.deco.take() {
             old.destroy();
         }
-        let deco = match Deco::new(&self.surface, id, &self.globals) {
+        if let Some(ext) = self.ext_deco.take() {
+            ext.destroy();
+        }
+        let deco = match Deco::new(&self.surface, Some(id), &self.globals) {
             Ok(deco) => deco,
             Err(e) => {
                 log::error!("failed to create decoration: {e}");
@@ -802,13 +844,15 @@ impl XdgSurfaceHandler for ClientXdgSurface {
             return;
         };
         let parent_handler = parent.get_handler_ref::<ClientXdgSurface>();
-        if let Some(ref deco) = parent_handler.deco {
-            let mut pos_handler = positioner.get_handler_mut::<ClientXdgPositioner>();
-            pos_handler.parent_assigned(positioner, deco);
-        } else {
-            log::warn!("no parent toplevel decoration for popup");
+        let mut pos_handler = positioner.get_handler_mut::<ClientXdgPositioner>();
+        pos_handler.parent_assigned(positioner, parent_handler.deco.as_ref());
+        if let Some(ext) = self.ext_deco.take() {
+            ext.destroy();
         }
+        self.popup_parent = Some(parent.clone());
         id.set_handler(ClientXdgPopup {
+            xdg_surface: slf.clone(),
+            parent: parent.clone(),
             parent_deco: parent_handler.deco.as_ref().map(Rc::downgrade),
         });
         slf.send_get_popup(id, Some(parent), positioner);
@@ -825,6 +869,12 @@ impl XdgSurfaceHandler for ClientXdgSurface {
         if let Some(deco) = self.deco.as_ref() {
             (x, y, width, height) = deco.handle_window_geometry(x, y, width, height);
         }
+        self.host_window_geometry.set(Some(Bounds {
+            x,
+            y,
+            width,
+            height,
+        }));
         slf.send_set_window_geometry(x, y, width, height);
     }
 
@@ -998,22 +1048,168 @@ impl XdgToplevelHandler for ClientXdgToplevel {
 }
 
 struct ClientXdgPopup {
+    xdg_surface: Rc<XdgSurface>,
+    parent: Rc<XdgSurface>,
     parent_deco: Option<Weak<Deco>>,
 }
 
+impl ClientXdgPopup {
+    fn destroy_ext(&mut self) {
+        if let Ok(mut h) = self.xdg_surface.try_get_handler_mut::<ClientXdgSurface>() {
+            h.popup_parent = None;
+            if let Some(ext) = h.ext_deco.take() {
+                ext.destroy();
+            }
+        }
+    }
+}
+
 impl XdgPopupHandler for ClientXdgPopup {
+    fn handle_configure(&mut self, slf: &Rc<XdgPopup>, x: i32, y: i32, width: i32, height: i32) {
+        if let Ok(mut own) = self.xdg_surface.try_get_handler_mut::<ClientXdgSurface>() {
+            if let Ok(parent_h) = self.parent.try_get_handler_ref::<ClientXdgSurface>()
+                && let Some(po) = parent_h.host_window_geometry_origin()
+            {
+                own.popup_window_geometry_origin
+                    .set(Some((po.0.saturating_add(x), po.1.saturating_add(y))));
+            }
+            let surf = own.surface.clone();
+            if let Ok(surf_h) = surf.try_get_handler_ref::<ClientWlSurface>() {
+                let data = surf_data(&surf_h);
+                ext_update(&mut own, &surf, &data, &surf, &surf_h);
+            }
+        }
+        let (x, y) = match self.parent_deco.as_ref().and_then(Weak::upgrade) {
+            Some(deco) => deco.untransform_anchor(x, y),
+            None => (x, y),
+        };
+        slf.send_configure(x, y, width, height);
+    }
+
     fn handle_reposition(
         &mut self,
         slf: &Rc<XdgPopup>,
         positioner: &Rc<XdgPositioner>,
         token: u32,
     ) {
-        if let Some(deco) = self.parent_deco.as_ref().and_then(Weak::upgrade) {
-            let mut pos_handler = positioner.get_handler_mut::<ClientXdgPositioner>();
-            pos_handler.parent_assigned(positioner, &deco);
-        }
+        let deco = self.parent_deco.as_ref().and_then(Weak::upgrade);
+        let mut pos_handler = positioner.get_handler_mut::<ClientXdgPositioner>();
+        pos_handler.parent_assigned(positioner, deco.as_ref());
         slf.send_reposition(positioner, token);
     }
+
+    fn handle_destroy(&mut self, slf: &Rc<XdgPopup>) {
+        self.destroy_ext();
+        slf.send_destroy();
+    }
+
+    fn handle_popup_done(&mut self, slf: &Rc<XdgPopup>) {
+        self.destroy_ext();
+        slf.send_popup_done();
+    }
+}
+
+/// Walks the popup parent chain up to the toplevel xdg_surface,
+/// returning its surface, decoration and last host window geometry.
+fn find_toplevel(
+    xdg_surface: &Rc<XdgSurface>,
+) -> Option<(Rc<WlSurface>, Rc<Deco>, Option<Bounds>)> {
+    let mut cur = xdg_surface.clone();
+    loop {
+        let h = cur.try_get_handler_ref::<ClientXdgSurface>().ok()?;
+        if let Some(deco) = h.deco.clone() {
+            return Some((h.surface.clone(), deco, h.host_window_geometry.get()));
+        }
+        let parent = h.popup_parent.clone();
+        drop(h);
+        cur = parent?;
+    }
+}
+
+fn bounds_contains(outer: Bounds, inner: Bounds) -> bool {
+    inner.x >= outer.x
+        && inner.y >= outer.y
+        && i64::from(inner.x) + i64::from(inner.width)
+            <= i64::from(outer.x) + i64::from(outer.width)
+        && i64::from(inner.y) + i64::from(inner.height)
+            <= i64::from(outer.y) + i64::from(outer.height)
+}
+
+/// Updates a popup's extension decoration: a toplevel-relative deco surface
+/// stacked below the root toplevel's deco, covering the popup's tree where it
+/// extends beyond the toplevel's window geometry. The popup tree union is
+/// computed in popup-surface-local coordinates and translated by the popup
+/// surface's origin in root-surface-local coordinates, resolved from the
+/// placements reported by xdg_popup.configure.
+fn ext_update(
+    own: &mut ClientXdgSurface,
+    root: &Rc<WlSurface>,
+    root_data: &SurfData,
+    start: &Rc<WlSurface>,
+    start_h: &ClientWlSurface,
+) -> bool {
+    let Some(parent) = own.popup_parent.clone() else {
+        return true;
+    };
+    let Some(surface_local_origin) = own.popup_window_geometry_origin.get() else {
+        return true;
+    };
+    let Some((toplevel_surface, toplevel_deco, toplevel_geo)) = find_toplevel(&parent) else {
+        return true;
+    };
+    let inset = own
+        .host_window_geometry
+        .get()
+        .map(|g| (g.x, g.y))
+        .unwrap_or((0, 0));
+    let origin = (
+        surface_local_origin.0.saturating_sub(inset.0),
+        surface_local_origin.1.saturating_sub(inset.1),
+    );
+    let mut violated = false;
+    let union = reclamp_tree(root, root_data, start, start_h, &mut violated);
+    if violated {
+        return false;
+    }
+    let Some(union) = union else {
+        if let Some(ext) = own.ext_deco.take() {
+            ext.destroy();
+        }
+        return true;
+    };
+    let bounds = Bounds {
+        x: sat_i32(i64::from(union.x) + i64::from(origin.0)),
+        y: sat_i32(i64::from(union.y) + i64::from(origin.1)),
+        width: union.width,
+        height: union.height,
+    };
+    let extends = match toplevel_geo {
+        Some(g) => !bounds_contains(g, bounds),
+        None => true,
+    };
+    if !extends {
+        if let Some(ext) = own.ext_deco.take() {
+            ext.destroy();
+        }
+        return true;
+    }
+    let ext = if let Some(ext) = own.ext_deco.clone() {
+        ext
+    } else {
+        let ext = match Deco::new(&toplevel_surface, None, &own.globals) {
+            Ok(ext) => ext,
+            Err(e) => {
+                log::error!("failed to create decoration: {e}");
+                util::fail_closed(root, 1, "decoration creation failed");
+                return false;
+            }
+        };
+        ext.restack_below(&toplevel_deco);
+        ext.set_active(toplevel_deco.is_active());
+        own.ext_deco = Some(ext.clone());
+        ext
+    };
+    commit_deco(root, &ext, bounds)
 }
 
 enum PositionerOp {
@@ -1023,6 +1219,7 @@ enum PositionerOp {
 
 struct ClientXdgPositioner {
     parent_deco: Option<Rc<Deco>>,
+    assigned: bool,
     op_queue: Vec<PositionerOp>,
 }
 
@@ -1030,20 +1227,27 @@ impl ClientXdgPositioner {
     fn new() -> ClientXdgPositioner {
         ClientXdgPositioner {
             parent_deco: None,
+            assigned: false,
             op_queue: Vec::with_capacity(4),
         }
     }
 
-    fn parent_assigned(&mut self, slf: &Rc<XdgPositioner>, deco: &Rc<Deco>) {
-        self.parent_deco = Some(deco.clone());
+    fn parent_assigned(&mut self, slf: &Rc<XdgPositioner>, deco: Option<&Rc<Deco>>) {
+        self.assigned = true;
+        self.parent_deco = deco.cloned();
         for op in self.op_queue.drain(..) {
             match op {
                 PositionerOp::SetAnchorRect(bounds) => {
-                    let (x, y) = deco.transform_anchor(bounds.x, bounds.y);
+                    let (x, y) = match deco {
+                        Some(d) => d.transform_anchor(bounds.x, bounds.y),
+                        None => (bounds.x, bounds.y),
+                    };
                     slf.send_set_anchor_rect(x, y, bounds.width, bounds.height);
                 }
                 PositionerOp::SetParentSize(mut width, mut height) => {
-                    (width, height) = deco.transform_size(width, height);
+                    if let Some(d) = deco {
+                        (width, height) = d.transform_size(width, height);
+                    }
                     slf.send_set_parent_size(width, height);
                 }
             }
@@ -1060,8 +1264,10 @@ impl XdgPositionerHandler for ClientXdgPositioner {
         width: i32,
         height: i32,
     ) {
-        if let Some(ref deco) = self.parent_deco {
-            (x, y) = deco.transform_anchor(x, y);
+        if self.assigned {
+            if let Some(ref deco) = self.parent_deco {
+                (x, y) = deco.transform_anchor(x, y);
+            }
             slf.send_set_anchor_rect(x, y, width, height);
         } else {
             self.op_queue.push(PositionerOp::SetAnchorRect(Bounds {
@@ -1079,8 +1285,10 @@ impl XdgPositionerHandler for ClientXdgPositioner {
         mut parent_width: i32,
         mut parent_height: i32,
     ) {
-        if let Some(ref deco) = self.parent_deco {
-            (parent_width, parent_height) = deco.transform_size(parent_width, parent_height);
+        if self.assigned {
+            if let Some(ref deco) = self.parent_deco {
+                (parent_width, parent_height) = deco.transform_size(parent_width, parent_height);
+            }
             slf.send_set_parent_size(parent_width, parent_height);
         } else {
             self.op_queue

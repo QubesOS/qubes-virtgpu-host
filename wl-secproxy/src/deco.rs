@@ -46,7 +46,7 @@ pub struct Deco {
     wl_surface: Rc<WlSurface>,
     viewport: Rc<WpViewport>,
     subsurface: Rc<WlSubsurface>,
-    toplevel: Rc<XdgToplevel>,
+    toplevel: Option<Rc<XdgToplevel>>,
     pool: RefCell<SimpleBufferPool>,
     buffer: RefCell<Option<Rc<WlBuffer>>>,
     color: Cell<Option<u32>>,
@@ -108,6 +108,9 @@ impl DecoSurface {
         surface_y: Fixed,
         cursor_shape: Option<&Rc<WpCursorShapeDeviceV1>>,
     ) {
+        if self.0.toplevel.is_none() {
+            return;
+        }
         let x = surface_x.to_i32_round_towards_nearest();
         let y = surface_y.to_i32_round_towards_nearest();
         if let Some(cursor_shape) = cursor_shape {
@@ -124,6 +127,9 @@ impl DecoSurface {
         button: u32,
         state: WlPointerButtonState,
     ) {
+        let Some(toplevel) = &self.0.toplevel else {
+            return;
+        };
         let x = surface_x.to_i32_round_towards_nearest();
         let y = surface_y.to_i32_round_towards_nearest();
         let anchor = self.0.resize_anchor(x, y);
@@ -133,9 +139,9 @@ impl DecoSurface {
         }
         if state == WlPointerButtonState::PRESSED {
             if anchor == XdgToplevelResizeEdge::NONE {
-                self.0.toplevel.send_move(seat, serial);
+                toplevel.send_move(seat, serial);
             } else {
-                self.0.toplevel.send_resize(seat, serial, anchor);
+                toplevel.send_resize(seat, serial, anchor);
             }
         }
     }
@@ -153,7 +159,7 @@ impl Deco {
 
     pub fn new(
         host_surface: &Rc<WlSurface>,
-        toplevel: &Rc<XdgToplevel>,
+        toplevel: Option<&Rc<XdgToplevel>>,
         globals: &Rc<Globals>,
     ) -> Result<Rc<Deco>, ProxyError> {
         let wl_surface = globals.wl_compositor.new_send_create_surface();
@@ -175,7 +181,7 @@ impl Deco {
             wl_surface: wl_surface.clone(),
             viewport,
             subsurface,
-            toplevel: toplevel.clone(),
+            toplevel: toplevel.cloned(),
             pool: RefCell::new(pool),
             buffer: RefCell::new(None),
             color: Cell::new(None),
@@ -200,6 +206,14 @@ impl Deco {
             let _ = buf.try_send_destroy();
         }
         self.pool.borrow().destroy();
+    }
+
+    pub fn restack_below(&self, other: &Deco) {
+        let _ = self.subsurface.try_send_place_below(&other.wl_surface);
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.last_params.borrow().is_active
     }
 
     pub fn handle_window_geometry(
@@ -266,6 +280,10 @@ impl Deco {
         (x + self.border_size, y + self.last_top_size())
     }
 
+    pub fn untransform_anchor(&self, x: i32, y: i32) -> (i32, i32) {
+        (x - self.border_size, y - self.last_top_size())
+    }
+
     fn draw(&self) -> Result<(), ProxyError> {
         let params = self.next_params.borrow();
         if *params == *self.last_params.borrow() {
@@ -302,10 +320,12 @@ impl Deco {
         let t = self.last_top_size();
         let input = self.globals.wl_compositor.new_send_create_region();
         input.set_forward_to_client(false);
-        input.send_add(0, 0, width, t);
-        input.send_add(0, 0, b, height);
-        input.send_add(width - b, 0, b, height);
-        input.send_add(0, height - b, width, b);
+        if self.toplevel.is_some() {
+            input.send_add(0, 0, width, t);
+            input.send_add(0, 0, b, height);
+            input.send_add(width - b, 0, b, height);
+            input.send_add(0, height - b, width, b);
+        }
         self.wl_surface.send_set_input_region(Some(&input));
         input.send_destroy();
         let opaque = self.globals.wl_compositor.new_send_create_region();
