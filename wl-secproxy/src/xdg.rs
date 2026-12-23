@@ -25,7 +25,7 @@ use wl_proxy::{
             },
         },
         xdg_shell::{
-            xdg_popup::XdgPopup,
+            xdg_popup::{XdgPopup, XdgPopupHandler},
             xdg_positioner::{XdgPositioner, XdgPositionerHandler},
             xdg_surface::{XdgSurface, XdgSurfaceHandler},
             xdg_toplevel::{XdgToplevel, XdgToplevelHandler, XdgToplevelState},
@@ -802,13 +802,15 @@ impl XdgSurfaceHandler for ClientXdgSurface {
             return;
         };
         let parent_handler = parent.get_handler_ref::<ClientXdgSurface>();
-        //     self.deco.subsurface.send_place_below(&handler.wl_surface); .. welp
         if let Some(ref deco) = parent_handler.deco {
             let mut pos_handler = positioner.get_handler_mut::<ClientXdgPositioner>();
             pos_handler.parent_assigned(positioner, deco);
         } else {
             log::warn!("no parent toplevel decoration for popup");
         }
+        id.set_handler(ClientXdgPopup {
+            parent_deco: parent_handler.deco.as_ref().map(Rc::downgrade),
+        });
         slf.send_get_popup(id, Some(parent), positioner);
     }
 
@@ -992,6 +994,25 @@ impl XdgToplevelHandler for ClientXdgToplevel {
             width.clamp(0, MAX_SURFACE_DIM),
             height.clamp(0, MAX_SURFACE_DIM),
         );
+    }
+}
+
+struct ClientXdgPopup {
+    parent_deco: Option<Weak<Deco>>,
+}
+
+impl XdgPopupHandler for ClientXdgPopup {
+    fn handle_reposition(
+        &mut self,
+        slf: &Rc<XdgPopup>,
+        positioner: &Rc<XdgPositioner>,
+        token: u32,
+    ) {
+        if let Some(deco) = self.parent_deco.as_ref().and_then(Weak::upgrade) {
+            let mut pos_handler = positioner.get_handler_mut::<ClientXdgPositioner>();
+            pos_handler.parent_assigned(positioner, &deco);
+        }
+        slf.send_reposition(positioner, token);
     }
 }
 
