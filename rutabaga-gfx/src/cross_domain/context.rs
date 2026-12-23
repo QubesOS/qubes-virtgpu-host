@@ -273,7 +273,7 @@ impl CrossDomainContext {
                         .run(thread_kill_evt, thread_resample_evt, proxy_factory)
                 });
 
-            self.worker_thread = Some(worker_result.unwrap());
+            self.worker_thread = Some(worker_result.map_err(MagmaGpuError::from)?);
             self.state = Some(state);
             self.resample_evt = Some(resample_evt);
             self.kill_evt = Some(kill_evt);
@@ -885,7 +885,11 @@ impl Drop for CrossDomainContext {
             }
 
             if let Some(worker_thread) = self.worker_thread.take() {
-                let _ = worker_thread.join();
+                match worker_thread.join() {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => error!("cross domain worker failed: {e}"),
+                    Err(e) => error!("cross domain worker panicked: {e:?}"),
+                }
             }
         }
     }
