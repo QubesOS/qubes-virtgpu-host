@@ -1036,7 +1036,7 @@ impl ClientXdgPositioner {
 
     fn parent_assigned(&mut self, slf: &Rc<XdgPositioner>, deco: &Rc<Deco>) {
         self.parent_deco = Some(deco.clone());
-        while let Some(op) = self.op_queue.drain(..).next() {
+        for op in self.op_queue.drain(..) {
             match op {
                 PositionerOp::SetAnchorRect(bounds) => {
                     let (x, y) = deco.transform_anchor(bounds.x, bounds.y);
