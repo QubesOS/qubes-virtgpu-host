@@ -38,7 +38,7 @@ use crate::{
     client_buffer,
     deco::Deco,
     globals::Globals,
-    util::{self, Bounds, Edges},
+    util::{self, Bounds, Edges, MAX_SURFACE_DIM},
 };
 
 pub struct ClientWlCompositor;
@@ -69,11 +69,22 @@ pub struct ClientWlSurface {
 
 impl ClientWlSurface {
     fn effective_size(&self) -> Option<(i32, i32)> {
-        if let Some(size) = self.wp_dest_size {
-            return Some(size);
+        if let Some((w, h)) = self.wp_dest_size {
+            return Some((w.clamp(0, MAX_SURFACE_DIM), h.clamp(0, MAX_SURFACE_DIM)));
         }
-        if let Some(size) = self.wp_src_size {
-            return Some(size);
+        if let Some((w, h)) = self.wp_src_size {
+            return Some((w.clamp(0, MAX_SURFACE_DIM), h.clamp(0, MAX_SURFACE_DIM)));
+        }
+        let (w, h) = self.buffer_display_size()?;
+        Some((w.clamp(0, MAX_SURFACE_DIM), h.clamp(0, MAX_SURFACE_DIM)))
+    }
+
+    /// Display size derived from the attached buffer, before clamping.
+    /// None when a viewport overrides the size (viewport sizes are clamped
+    /// both when tracked and when forwarded) or no buffer is attached.
+    fn buffer_display_size(&self) -> Option<(i32, i32)> {
+        if self.wp_dest_size.is_some() || self.wp_src_size.is_some() {
+            return None;
         }
         let (mut width, mut height) = self.buffer_size?;
         if let Some(transform) = self.transform
@@ -140,10 +151,13 @@ impl WlSurfaceHandler for ClientWlSurface {
             if let Ok(buf_handler) = buffer.try_get_handler_ref::<client_buffer::ClientWlBuffer>() {
                 self.buffer_size = Some((buf_handler.width, buf_handler.height));
             } else {
-                log::warn!("surface {slf:?} buffer with unknown size {buffer:?}");
+                // wl_surface.error.invalid_size
+                util::fail_closed(slf, 2, "buffer with unknown size");
+                return;
             }
         } else {
             log::debug!("surface {slf:?} buffer cleared");
+            self.buffer_size = None;
         }
         // XXX: this offset (and below) is odd. teleport for toplevels, no-op for subsurf/xdg-popup. investigate if something breaks..
         slf.send_attach(buffer, 0, 0);
@@ -241,14 +255,12 @@ fn add_rect(bbox: &mut Option<Bounds>, r: Bounds) {
     });
 }
 
-const MAX_DECO_DIM: i32 = 16384;
-
 fn cap_bounds(b: Bounds) -> Bounds {
     Bounds {
         x: b.x,
         y: b.y,
-        width: b.width.min(MAX_DECO_DIM),
-        height: b.height.min(MAX_DECO_DIM),
+        width: b.width.min(MAX_SURFACE_DIM),
+        height: b.height.min(MAX_SURFACE_DIM),
     }
 }
 
@@ -309,7 +321,14 @@ fn reclamp_node(
     stack: &mut Vec<(Rc<WlSurface>, (i64, i64))>,
     start: &Rc<WlSurface>,
     start_h: &ClientWlSurface,
-) {
+) -> bool {
+    if let Some((w, hh)) = h.buffer_display_size()
+        && (w > MAX_SURFACE_DIM || hh > MAX_SURFACE_DIM)
+    {
+        // wl_surface.error.invalid_size
+        util::fail_closed(start, 2, "surface buffer exceeds maximum size");
+        return false;
+    }
     if let Some((w, hh)) = h.effective_size() {
         add_rect(
             bbox,
@@ -331,6 +350,7 @@ fn reclamp_node(
             reclamp_child(&ch, child, origin, main, m, bbox, stack);
         }
     }
+    true
 }
 
 /// Walks the tree, re-clamping every subsurface to the `CLAMP_MARGIN`
@@ -338,24 +358,32 @@ fn reclamp_node(
 /// requests for the ones that drifted out (main resize, ancestor moves).
 /// Returns the union of the clamped tree and the pre-correction rects, so
 /// the decoration covers both until the corrections apply at the parent
-/// commit that clears them.
+/// commit that clears them. Sets `violated` and returns None when any
+/// surface's buffer-derived display size exceeds `MAX_SURFACE_DIM`.
 fn reclamp_tree(
     root: &Rc<WlSurface>,
     root_data: &SurfData,
     start: &Rc<WlSurface>,
     start_h: &ClientWlSurface,
+    violated: &mut bool,
 ) -> Option<Bounds> {
     let m = i64::from(CLAMP_MARGIN);
     let main = root_data.size.filter(|(w, h)| *w > 0 && *h > 0);
     let mut bbox: Option<Bounds> = None;
     let mut stack: Vec<(Rc<WlSurface>, (i64, i64))> = vec![(root.clone(), (0, 0))];
     while let Some((surf, origin)) = stack.pop() {
-        if Rc::ptr_eq(&surf, start) {
+        let ok = if Rc::ptr_eq(&surf, start) {
             reclamp_node(
                 start_h, origin, main, m, &mut bbox, &mut stack, start, start_h,
-            );
+            )
         } else if let Ok(h) = surf.try_get_handler_ref::<ClientWlSurface>() {
-            reclamp_node(&h, origin, main, m, &mut bbox, &mut stack, start, start_h);
+            reclamp_node(&h, origin, main, m, &mut bbox, &mut stack, start, start_h)
+        } else {
+            true
+        };
+        if !ok {
+            *violated = true;
+            return None;
         }
     }
     bbox
@@ -368,8 +396,9 @@ fn deco_update(
     start_h: &ClientWlSurface,
     deco: &Rc<Deco>,
 ) -> bool {
-    let Some(bounds) = reclamp_tree(root, root_data, start, start_h) else {
-        return true;
+    let mut violated = false;
+    let Some(bounds) = reclamp_tree(root, root_data, start, start_h, &mut violated) else {
+        return !violated;
     };
     deco.set_union_bounds(cap_bounds(bounds));
     if let Err(e) = deco.handle_commit() {
@@ -498,13 +527,19 @@ impl WpViewportHandler for ClientWpViewport {
             && height == Fixed::from_f64_lossy(-1.0)
         {
             surf_handler.wp_src_size = None;
+            slf.send_set_source(x, y, width, height);
         } else {
+            let max = Fixed::from_i32_saturating(MAX_SURFACE_DIM);
+            let (width, height) = (
+                width.clamp(Fixed::ZERO, max),
+                height.clamp(Fixed::ZERO, max),
+            );
             surf_handler.wp_src_size = Some((
                 width.to_i32_round_towards_nearest(),
                 height.to_i32_round_towards_nearest(),
             ));
+            slf.send_set_source(x, y, width, height);
         }
-        slf.send_set_source(x, y, width, height);
     }
 
     fn handle_set_destination(&mut self, slf: &Rc<WpViewport>, width: i32, height: i32) {
@@ -512,10 +547,15 @@ impl WpViewportHandler for ClientWpViewport {
         let mut surf_handler = self.surface.get_handler_mut::<ClientWlSurface>();
         if width == -1 && height == -1 {
             surf_handler.wp_dest_size = None;
+            slf.send_set_destination(width, height);
         } else {
+            let (width, height) = (
+                width.clamp(0, MAX_SURFACE_DIM),
+                height.clamp(0, MAX_SURFACE_DIM),
+            );
             surf_handler.wp_dest_size = Some((width, height));
+            slf.send_set_destination(width, height);
         }
-        slf.send_set_destination(width, height);
     }
 }
 
@@ -937,6 +977,10 @@ impl XdgToplevelHandler for ClientXdgToplevel {
         } else {
             (width, height)
         };
+        let (width, height) = (
+            width.clamp(0, MAX_SURFACE_DIM),
+            height.clamp(0, MAX_SURFACE_DIM),
+        );
         // SAFETY: Converting a Vec<XdgToplevelState> (u32 newtype) back to bytes
         // for the wire format; the states are plain u32 values.
         let (_prefix, states, _suffix) = unsafe { outer_state.align_to::<u8>() };
@@ -944,7 +988,10 @@ impl XdgToplevelHandler for ClientXdgToplevel {
     }
 
     fn handle_configure_bounds(&mut self, slf: &Rc<XdgToplevel>, width: i32, height: i32) {
-        slf.send_configure_bounds(width, height);
+        slf.send_configure_bounds(
+            width.clamp(0, MAX_SURFACE_DIM),
+            height.clamp(0, MAX_SURFACE_DIM),
+        );
     }
 }
 

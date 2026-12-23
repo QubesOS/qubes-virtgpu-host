@@ -25,7 +25,7 @@ use crate::{
     ProxyError,
     buffer::SimpleBufferPool,
     globals::Globals,
-    util::{Bounds, Edges},
+    util::{Bounds, Edges, MAX_SURFACE_DIM},
 };
 
 #[derive(Default, Debug, Clone, PartialEq)]
@@ -274,6 +274,10 @@ impl Deco {
         );
         self.last_params.replace(params.clone());
         let (width, height) = self.transform_size(bounds.width, bounds.height);
+        let (width, height) = (
+            width.clamp(0, MAX_SURFACE_DIM),
+            height.clamp(0, MAX_SURFACE_DIM),
+        );
 
         let mut pool = self.pool.borrow_mut();
         let (buf, map) = pool.buffer(width, height)?;

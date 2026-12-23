@@ -1,5 +1,10 @@
 use wl_proxy::object::ObjectCoreApi;
 
+/// Upper bound for any surface/viewport/deco dimension the proxy tracks,
+/// forwards, or allocates for. Guest shm buffers themselves are not
+/// restricted; only sizes derived from them are clamped here.
+pub const MAX_SURFACE_DIM: i32 = 8192;
+
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub struct Bounds {
     pub x: i32,
