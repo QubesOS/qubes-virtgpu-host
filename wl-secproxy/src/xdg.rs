@@ -923,8 +923,13 @@ impl XdgSurfaceHandler for ClientXdgSurface {
             util::fail_closed(slf, 1, "popup without parent");
             return;
         };
-        let parent_handler = parent.get_handler_ref::<ClientXdgSurface>();
-        let mut pos_handler = positioner.get_handler_mut::<ClientXdgPositioner>();
+        let (Ok(parent_handler), Ok(mut pos_handler)) = (
+            parent.try_get_handler_ref::<ClientXdgSurface>(),
+            positioner.try_get_handler_mut::<ClientXdgPositioner>(),
+        ) else {
+            util::fail_closed(slf, 1, "invalid popup parent or positioner");
+            return;
+        };
         pos_handler.parent_assigned(positioner, parent_handler.deco.as_ref());
         if let Some(ext) = self.ext_deco.take() {
             ext.destroy();
