@@ -405,10 +405,7 @@ impl OutputSwapchain {
         Ok(FlushResult::Done)
     }
 
-    pub(crate) fn drain_output(
-        &mut self,
-        max_bytes: usize,
-    ) -> Result<DrainedOutput, TransError> {
+    pub(crate) fn drain_output(&mut self, max_bytes: usize) -> Result<DrainedOutput, TransError> {
         let mut all_bytes = Vec::new();
         let mut all_fds: Vec<(usize, Vec<OwnedFd>)> = Vec::new();
         while all_bytes.len() < max_bytes {

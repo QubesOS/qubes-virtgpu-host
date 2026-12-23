@@ -2,6 +2,7 @@ pub mod wayland;
 pub mod cursor_shape_v1;
 pub mod fractional_scale_v1;
 pub mod linux_dmabuf_v1;
+pub mod pointer_gestures_unstable_v1;
 pub mod security_context_v1;
 pub mod single_pixel_buffer_v1;
 pub mod tablet_v2;
@@ -69,6 +70,10 @@ mod all_types {
     pub(super) use super::linux_dmabuf_v1::zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1;
     pub(super) use super::linux_dmabuf_v1::zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1TrancheFlags;
     pub(super) use super::linux_dmabuf_v1::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1;
+    pub(super) use super::pointer_gestures_unstable_v1::zwp_pointer_gesture_hold_v1::ZwpPointerGestureHoldV1;
+    pub(super) use super::pointer_gestures_unstable_v1::zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1;
+    pub(super) use super::pointer_gestures_unstable_v1::zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1;
+    pub(super) use super::pointer_gestures_unstable_v1::zwp_pointer_gestures_v1::ZwpPointerGesturesV1;
     pub(super) use super::security_context_v1::wp_security_context_manager_v1::WpSecurityContextManagerV1;
     pub(super) use super::security_context_v1::wp_security_context_manager_v1::WpSecurityContextManagerV1Error;
     pub(super) use super::security_context_v1::wp_security_context_v1::WpSecurityContextV1;
@@ -156,6 +161,10 @@ mod all_types {
                 ("zwp_linux_buffer_params_v1", ObjectInterface::ZwpLinuxBufferParamsV1),
                 ("zwp_linux_dmabuf_feedback_v1", ObjectInterface::ZwpLinuxDmabufFeedbackV1),
                 ("zwp_linux_dmabuf_v1", ObjectInterface::ZwpLinuxDmabufV1),
+                ("zwp_pointer_gesture_hold_v1", ObjectInterface::ZwpPointerGestureHoldV1),
+                ("zwp_pointer_gesture_pinch_v1", ObjectInterface::ZwpPointerGesturePinchV1),
+                ("zwp_pointer_gesture_swipe_v1", ObjectInterface::ZwpPointerGestureSwipeV1),
+                ("zwp_pointer_gestures_v1", ObjectInterface::ZwpPointerGesturesV1),
                 ("wp_security_context_manager_v1", ObjectInterface::WpSecurityContextManagerV1),
                 ("wp_security_context_v1", ObjectInterface::WpSecurityContextV1),
                 ("zwp_tablet_manager_v2", ObjectInterface::ZwpTabletManagerV2),
@@ -351,6 +360,30 @@ mod all_types {
                     }
                     Ok(ZwpLinuxDmabufV1::new(state, version))
                 }
+                Self::ZwpPointerGestureHoldV1 => {
+                    if version > ZwpPointerGestureHoldV1::XML_VERSION {
+                        return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
+                    }
+                    Ok(ZwpPointerGestureHoldV1::new(state, version))
+                }
+                Self::ZwpPointerGesturePinchV1 => {
+                    if version > ZwpPointerGesturePinchV1::XML_VERSION {
+                        return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
+                    }
+                    Ok(ZwpPointerGesturePinchV1::new(state, version))
+                }
+                Self::ZwpPointerGestureSwipeV1 => {
+                    if version > ZwpPointerGestureSwipeV1::XML_VERSION {
+                        return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
+                    }
+                    Ok(ZwpPointerGestureSwipeV1::new(state, version))
+                }
+                Self::ZwpPointerGesturesV1 => {
+                    if version > ZwpPointerGesturesV1::XML_VERSION {
+                        return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
+                    }
+                    Ok(ZwpPointerGesturesV1::new(state, version))
+                }
                 Self::WpSecurityContextManagerV1 => {
                     if version > WpSecurityContextManagerV1::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
@@ -540,6 +573,14 @@ pub enum ObjectInterface {
     ZwpLinuxDmabufFeedbackV1,
     /// zwp_linux_dmabuf_v1
     ZwpLinuxDmabufV1,
+    /// zwp_pointer_gesture_hold_v1
+    ZwpPointerGestureHoldV1,
+    /// zwp_pointer_gesture_pinch_v1
+    ZwpPointerGesturePinchV1,
+    /// zwp_pointer_gesture_swipe_v1
+    ZwpPointerGestureSwipeV1,
+    /// zwp_pointer_gestures_v1
+    ZwpPointerGesturesV1,
     /// wp_security_context_manager_v1
     WpSecurityContextManagerV1,
     /// wp_security_context_v1
@@ -615,6 +656,10 @@ impl ObjectInterface {
             Self::ZwpLinuxBufferParamsV1 => "zwp_linux_buffer_params_v1",
             Self::ZwpLinuxDmabufFeedbackV1 => "zwp_linux_dmabuf_feedback_v1",
             Self::ZwpLinuxDmabufV1 => "zwp_linux_dmabuf_v1",
+            Self::ZwpPointerGestureHoldV1 => "zwp_pointer_gesture_hold_v1",
+            Self::ZwpPointerGesturePinchV1 => "zwp_pointer_gesture_pinch_v1",
+            Self::ZwpPointerGestureSwipeV1 => "zwp_pointer_gesture_swipe_v1",
+            Self::ZwpPointerGesturesV1 => "zwp_pointer_gestures_v1",
             Self::WpSecurityContextManagerV1 => "wp_security_context_manager_v1",
             Self::WpSecurityContextV1 => "wp_security_context_v1",
             Self::ZwpTabletManagerV2 => "zwp_tablet_manager_v2",
@@ -669,6 +714,10 @@ impl ObjectInterface {
             Self::ZwpLinuxBufferParamsV1 => 6,
             Self::ZwpLinuxDmabufFeedbackV1 => 6,
             Self::ZwpLinuxDmabufV1 => 6,
+            Self::ZwpPointerGestureHoldV1 => 3,
+            Self::ZwpPointerGesturePinchV1 => 3,
+            Self::ZwpPointerGestureSwipeV1 => 3,
+            Self::ZwpPointerGesturesV1 => 3,
             Self::WpSecurityContextManagerV1 => 1,
             Self::WpSecurityContextV1 => 1,
             Self::ZwpTabletManagerV2 => 2,

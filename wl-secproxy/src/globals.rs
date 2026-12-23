@@ -69,6 +69,7 @@ fn guest_global_allowed(interface: ObjectInterface) -> bool {
             | ZwpLinuxDmabufV1
             | WpFractionalScaleManagerV1
             | WpCursorShapeManagerV1
+            | ZwpPointerGesturesV1
             | ZwpTabletManagerV2
     )
 }
