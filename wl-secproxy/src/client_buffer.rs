@@ -9,6 +9,9 @@ use wl_proxy::{
             },
             zwp_linux_dmabuf_v1::{ZwpLinuxDmabufV1, ZwpLinuxDmabufV1Handler},
         },
+        single_pixel_buffer_v1::wp_single_pixel_buffer_manager_v1::{
+            WpSinglePixelBufferManagerV1, WpSinglePixelBufferManagerV1Handler,
+        },
         wayland::{
             wl_buffer::{WlBuffer, WlBufferHandler},
             wl_shm::{WlShm, WlShmFormat, WlShmHandler},
@@ -23,6 +26,26 @@ pub struct ClientWlBuffer {
 }
 
 impl WlBufferHandler for ClientWlBuffer {}
+
+pub struct ClientWpSinglePixelBufferManagerV1;
+
+impl WpSinglePixelBufferManagerV1Handler for ClientWpSinglePixelBufferManagerV1 {
+    fn handle_create_u32_rgba_buffer(
+        &mut self,
+        slf: &Rc<WpSinglePixelBufferManagerV1>,
+        id: &Rc<WlBuffer>,
+        r: u32,
+        g: u32,
+        b: u32,
+        a: u32,
+    ) {
+        id.set_handler(ClientWlBuffer {
+            width: 1,
+            height: 1,
+        });
+        slf.send_create_u32_rgba_buffer(id, r, g, b, a);
+    }
+}
 
 pub struct ClientWlShm;
 

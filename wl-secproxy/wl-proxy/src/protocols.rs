@@ -3,6 +3,7 @@ pub mod cursor_shape_v1;
 pub mod fractional_scale_v1;
 pub mod linux_dmabuf_v1;
 pub mod security_context_v1;
+pub mod single_pixel_buffer_v1;
 pub mod tablet_v2;
 pub mod viewporter;
 pub mod xdg_decoration_unstable_v1;
@@ -72,6 +73,7 @@ mod all_types {
     pub(super) use super::security_context_v1::wp_security_context_manager_v1::WpSecurityContextManagerV1Error;
     pub(super) use super::security_context_v1::wp_security_context_v1::WpSecurityContextV1;
     pub(super) use super::security_context_v1::wp_security_context_v1::WpSecurityContextV1Error;
+    pub(super) use super::single_pixel_buffer_v1::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1;
     pub(super) use super::tablet_v2::zwp_tablet_manager_v2::ZwpTabletManagerV2;
     pub(super) use super::tablet_v2::zwp_tablet_pad_dial_v2::ZwpTabletPadDialV2;
     pub(super) use super::tablet_v2::zwp_tablet_pad_group_v2::ZwpTabletPadGroupV2;
@@ -165,6 +167,7 @@ mod all_types {
                 ("zwp_tablet_seat_v2", ObjectInterface::ZwpTabletSeatV2),
                 ("zwp_tablet_tool_v2", ObjectInterface::ZwpTabletToolV2),
                 ("zwp_tablet_v2", ObjectInterface::ZwpTabletV2),
+                ("wp_single_pixel_buffer_manager_v1", ObjectInterface::WpSinglePixelBufferManagerV1),
                 ("wp_viewport", ObjectInterface::WpViewport),
                 ("wp_viewporter", ObjectInterface::WpViewporter),
                 ("zxdg_decoration_manager_v1", ObjectInterface::ZxdgDecorationManagerV1),
@@ -414,6 +417,12 @@ mod all_types {
                     }
                     Ok(ZwpTabletV2::new(state, version))
                 }
+                Self::WpSinglePixelBufferManagerV1 => {
+                    if version > WpSinglePixelBufferManagerV1::XML_VERSION {
+                        return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
+                    }
+                    Ok(WpSinglePixelBufferManagerV1::new(state, version))
+                }
                 Self::WpViewport => {
                     if version > WpViewport::XML_VERSION {
                         return Err(ObjectError(ObjectErrorKind::MaxVersion(self, version)));
@@ -553,6 +562,8 @@ pub enum ObjectInterface {
     ZwpTabletToolV2,
     /// zwp_tablet_v2
     ZwpTabletV2,
+    /// wp_single_pixel_buffer_manager_v1
+    WpSinglePixelBufferManagerV1,
     /// wp_viewport
     WpViewport,
     /// wp_viewporter
@@ -615,6 +626,7 @@ impl ObjectInterface {
             Self::ZwpTabletSeatV2 => "zwp_tablet_seat_v2",
             Self::ZwpTabletToolV2 => "zwp_tablet_tool_v2",
             Self::ZwpTabletV2 => "zwp_tablet_v2",
+            Self::WpSinglePixelBufferManagerV1 => "wp_single_pixel_buffer_manager_v1",
             Self::WpViewport => "wp_viewport",
             Self::WpViewporter => "wp_viewporter",
             Self::ZxdgDecorationManagerV1 => "zxdg_decoration_manager_v1",
@@ -668,6 +680,7 @@ impl ObjectInterface {
             Self::ZwpTabletSeatV2 => 2,
             Self::ZwpTabletToolV2 => 2,
             Self::ZwpTabletV2 => 2,
+            Self::WpSinglePixelBufferManagerV1 => 1,
             Self::WpViewport => 1,
             Self::WpViewporter => 1,
             Self::ZxdgDecorationManagerV1 => 2,

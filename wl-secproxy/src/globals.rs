@@ -6,6 +6,7 @@ use wl_proxy::{
     protocols::{
         ObjectInterface,
         linux_dmabuf_v1::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+        single_pixel_buffer_v1::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
         viewporter::wp_viewporter::WpViewporter,
         wayland::{
             wl_compositor::WlCompositor,
@@ -39,6 +40,7 @@ pub struct Globals {
     pub wl_shm: Rc<WlShm>,
     pub wl_subcompositor: Rc<WlSubcompositor>,
     pub wp_viewporter: Rc<WpViewporter>,
+    pub wp_single_pixel_buffer_manager_v1: Option<Rc<WpSinglePixelBufferManagerV1>>,
     pub wp_cursor_shape_manager_v1: Option<Rc<WpCursorShapeManagerV1>>,
     pub wp_fractional_scale_manager_v1: Option<Rc<WpFractionalScaleManagerV1>>,
     pub zxdg_decoration_manager_v1: Option<Rc<ZxdgDecorationManagerV1>>,
@@ -59,6 +61,7 @@ fn guest_global_allowed(interface: ObjectInterface) -> bool {
             | WlOutput
             | XdgWmBase
             | WpViewporter
+            | WpSinglePixelBufferManagerV1
             | ZwpLinuxDmabufV1
             | WpFractionalScaleManagerV1
             | WpCursorShapeManagerV1
@@ -113,6 +116,9 @@ impl WlRegistryHandler for ClientWlRegistry {
             WpViewporter::INTERFACE => id
                 .downcast::<WpViewporter>()
                 .set_handler(xdg::ClientWpViewporter),
+            WpSinglePixelBufferManagerV1::INTERFACE => id
+                .downcast::<WpSinglePixelBufferManagerV1>()
+                .set_handler(crate::client_buffer::ClientWpSinglePixelBufferManagerV1),
             ZxdgDecorationManagerV1::INTERFACE => {
                 id.set_forward_to_server(false);
                 id.downcast::<ZxdgDecorationManagerV1>()
@@ -195,6 +201,13 @@ impl WlRegistryHandler for ProxyWlRegistry {
             WlShm::INTERFACE => bind!(wl_shm, WlShm, 2),
             WlSubcompositor::INTERFACE => bind!(wl_subcompositor, WlSubcompositor, 1),
             WpViewporter::INTERFACE => bind!(wp_viewporter, WpViewporter, 1),
+            WpSinglePixelBufferManagerV1::INTERFACE => {
+                bind!(
+                    wp_single_pixel_buffer_manager_v1,
+                    WpSinglePixelBufferManagerV1,
+                    1
+                )
+            }
             WpCursorShapeManagerV1::INTERFACE => {
                 bind!(wp_cursor_shape_manager_v1, WpCursorShapeManagerV1, 1)
             }
@@ -264,6 +277,7 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
             wl_shm,
             wl_subcompositor,
             wp_viewporter,
+            wp_single_pixel_buffer_manager_v1: display.wp_single_pixel_buffer_manager_v1.clone(),
             wp_cursor_shape_manager_v1: display.wp_cursor_shape_manager_v1.clone(),
             wp_fractional_scale_manager_v1: display.wp_fractional_scale_manager_v1.clone(),
             zxdg_decoration_manager_v1: display.zxdg_decoration_manager_v1.clone(),
@@ -299,6 +313,7 @@ pub struct ClientWlDisplay {
     wl_shm: Option<Rc<WlShm>>,
     wl_subcompositor: Option<Rc<WlSubcompositor>>,
     wp_viewporter: Option<Rc<WpViewporter>>,
+    wp_single_pixel_buffer_manager_v1: Option<Rc<WpSinglePixelBufferManagerV1>>,
     wp_cursor_shape_manager_v1: Option<Rc<WpCursorShapeManagerV1>>,
     xdg_wm_base: Option<Rc<XdgWmBase>>,
     wp_fractional_scale_manager_v1: Option<Rc<WpFractionalScaleManagerV1>>,
@@ -334,6 +349,7 @@ impl ClientWlDisplay {
             wl_shm: None,
             wl_subcompositor: None,
             wp_viewporter: None,
+            wp_single_pixel_buffer_manager_v1: None,
             wp_cursor_shape_manager_v1: None,
             xdg_wm_base: None,
             wp_fractional_scale_manager_v1: None,
