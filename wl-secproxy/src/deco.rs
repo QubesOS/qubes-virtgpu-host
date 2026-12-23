@@ -227,12 +227,14 @@ impl Deco {
             "decoration {:?} handling geometry {width}x{height} @ {x},{y}",
             self.wl_surface
         );
-        let width = width + self.border_size * 2;
-        let height = height + self.last_top_size() + self.border_size;
+        let width = width.saturating_add(self.border_size * 2);
+        let height = height
+            .saturating_add(self.last_top_size())
+            .saturating_add(self.border_size);
         // XXX: it's not good that we use the last state here!! Gotta buffer the geometry until commit and send on pre-commit?
         (
-            x - self.border_size,
-            y - self.last_top_size(),
+            x.saturating_sub(self.border_size),
+            y.saturating_sub(self.last_top_size()),
             width,
             height,
         )
@@ -264,24 +266,34 @@ impl Deco {
 
     pub fn transform_configure(&self, width: i32, height: i32) -> (i32, i32) {
         (
-            width - self.border_size * 2,
-            height - self.last_top_size() - self.border_size,
+            width.saturating_sub(self.border_size * 2),
+            height
+                .saturating_sub(self.last_top_size())
+                .saturating_sub(self.border_size),
         )
     }
 
     pub fn transform_size(&self, width: i32, height: i32) -> (i32, i32) {
         (
-            width + self.border_size * 2,
-            height + self.last_top_size() + self.border_size,
+            width.saturating_add(self.border_size * 2),
+            height
+                .saturating_add(self.last_top_size())
+                .saturating_add(self.border_size),
         )
     }
 
     pub fn transform_anchor(&self, x: i32, y: i32) -> (i32, i32) {
-        (x + self.border_size, y + self.last_top_size())
+        (
+            x.saturating_add(self.border_size),
+            y.saturating_add(self.last_top_size()),
+        )
     }
 
     pub fn untransform_anchor(&self, x: i32, y: i32) -> (i32, i32) {
-        (x - self.border_size, y - self.last_top_size())
+        (
+            x.saturating_sub(self.border_size),
+            y.saturating_sub(self.last_top_size()),
+        )
     }
 
     fn draw(&self) -> Result<(), ProxyError> {
