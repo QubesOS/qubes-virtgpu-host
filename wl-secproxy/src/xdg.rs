@@ -984,7 +984,7 @@ impl ClientXdgToplevel {
 #[derive(PartialEq)]
 enum ToplevelState {
     Normal,
-    Maximixed,
+    Maximized,
     Fullscreen,
 }
 
@@ -1048,7 +1048,7 @@ impl XdgToplevelHandler for ClientXdgToplevel {
             } else if *state == XdgToplevelState::SUSPENDED.0 {
                 suspended = true;
             } else if *state == XdgToplevelState::MAXIMIZED.0 {
-                top_state = ToplevelState::Maximixed;
+                top_state = ToplevelState::Maximized;
             } else if *state == XdgToplevelState::FULLSCREEN.0 {
                 top_state = ToplevelState::Fullscreen;
             } else if *state == XdgToplevelState::TILED_TOP.0
@@ -1097,7 +1097,7 @@ impl XdgToplevelHandler for ClientXdgToplevel {
                 outer_state.push(XdgToplevelState::TILED_BOTTOM);
                 outer_state.push(XdgToplevelState::TILED_LEFT);
             }
-            ToplevelState::Maximixed => outer_state.push(XdgToplevelState::MAXIMIZED),
+            ToplevelState::Maximized => outer_state.push(XdgToplevelState::MAXIMIZED),
             ToplevelState::Fullscreen => outer_state.push(XdgToplevelState::FULLSCREEN),
         };
 
