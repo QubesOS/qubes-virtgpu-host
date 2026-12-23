@@ -5,6 +5,14 @@ use wl_proxy::object::ObjectCoreApi;
 /// restricted; only sizes derived from them are clamped here.
 pub const MAX_SURFACE_DIM: i32 = 8192;
 
+/// Upper bound for the display size of cursor surfaces; larger ones are
+/// swallowed rather than shown.
+pub const MAX_CURSOR_DIM: i32 = 64;
+
+/// Upper bound for the display size of DND icon surfaces; larger ones are
+/// swallowed rather than shown.
+pub const MAX_DND_ICON_DIM: i32 = 256;
+
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub struct Bounds {
     pub x: i32,

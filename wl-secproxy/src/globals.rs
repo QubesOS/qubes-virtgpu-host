@@ -134,6 +134,12 @@ impl WlRegistryHandler for ClientWlRegistry {
             WlShm::INTERFACE => id
                 .downcast::<WlShm>()
                 .set_handler(crate::client_buffer::ClientWlShm),
+            WlSeat::INTERFACE => id
+                .downcast::<WlSeat>()
+                .set_handler(crate::seat::GuestWlSeat),
+            WlDataDeviceManager::INTERFACE => id
+                .downcast::<WlDataDeviceManager>()
+                .set_handler(crate::data_device::GuestWlDataDeviceManager),
             ZwpLinuxDmabufV1::INTERFACE => id
                 .downcast::<ZwpLinuxDmabufV1>()
                 .set_handler(crate::client_buffer::ClientZwpLinuxDmabufV1),

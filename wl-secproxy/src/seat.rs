@@ -13,7 +13,7 @@ use wl_proxy::{
     },
 };
 
-use crate::{deco::DecoSurface, globals::Globals};
+use crate::{deco::DecoSurface, globals::Globals, xdg};
 
 #[derive(Clone)]
 pub struct ProxyWlSeat {
@@ -134,5 +134,36 @@ impl WlPointerHandler for ProxyWlPointer {
         if let Ok(deco) = surface.try_get_handler_mut::<DecoSurface>() {
             deco.pointer_button(&self.seat, serial, surface_x, surface_y, button, state);
         }
+    }
+}
+
+/// Handler for the guest's own wl_seat bind. Only get_pointer is mediated
+/// (to size-check cursor surfaces); everything else forwards by default.
+pub struct GuestWlSeat;
+
+impl WlSeatHandler for GuestWlSeat {
+    fn handle_get_pointer(&mut self, slf: &Rc<WlSeat>, id: &Rc<WlPointer>) {
+        id.set_handler(GuestWlPointer);
+        slf.send_get_pointer(id);
+    }
+}
+
+struct GuestWlPointer;
+
+impl WlPointerHandler for GuestWlPointer {
+    fn handle_set_cursor(
+        &mut self,
+        slf: &Rc<WlPointer>,
+        serial: u32,
+        surface: Option<&Rc<WlSurface>>,
+        hotspot_x: i32,
+        hotspot_y: i32,
+    ) {
+        if let Some(surface) = surface
+            && !xdg::check_cursor_or_icon(surface, xdg::CursorOrIcon::Cursor)
+        {
+            return;
+        }
+        slf.send_set_cursor(serial, surface, hotspot_x, hotspot_y);
     }
 }

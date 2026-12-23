@@ -20,6 +20,7 @@ use wl_proxy::{
 
 mod buffer;
 mod client_buffer;
+mod data_device;
 mod deco;
 mod globals;
 mod seat;

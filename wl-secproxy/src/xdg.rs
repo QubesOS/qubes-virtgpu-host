@@ -38,7 +38,7 @@ use crate::{
     client_buffer,
     deco::Deco,
     globals::Globals,
-    util::{self, Bounds, Edges, MAX_SURFACE_DIM},
+    util::{self, Bounds, Edges, MAX_CURSOR_DIM, MAX_DND_ICON_DIM, MAX_SURFACE_DIM},
 };
 
 pub struct ClientWlCompositor;
@@ -50,6 +50,22 @@ impl WlCompositorHandler for ClientWlCompositor {
     }
 }
 
+/// Role of a surface used as a cursor or DND icon, with its size limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorOrIcon {
+    Cursor,
+    DndIcon,
+}
+
+impl CursorOrIcon {
+    fn max_dim(self) -> i32 {
+        match self {
+            Self::Cursor => MAX_CURSOR_DIM,
+            Self::DndIcon => MAX_DND_ICON_DIM,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ClientWlSurface {
     pub xdg_surface: Option<Rc<XdgSurface>>,
@@ -58,6 +74,7 @@ pub struct ClientWlSurface {
     pub pos: Cell<(i32, i32)>,
     pub subsurface: RefCell<Option<Rc<WlSubsurface>>>,
     pub pending_old_rect: RefCell<Option<Bounds>>,
+    pub cursor_or_icon: Cell<Option<CursorOrIcon>>,
 
     // All of this is buffered next state, we don't reference past state here
     pub transform: Option<WlOutputTransform>,
@@ -103,6 +120,37 @@ impl ClientWlSurface {
         }
         Some((width, height))
     }
+
+    fn exceeds_dim(&self, limit: i32) -> bool {
+        matches!(self.effective_size(), Some((w, h)) if w > limit || h > limit)
+    }
+}
+
+/// Marks a surface the guest wants to use as a cursor or DND icon so its
+/// commits stay size-checked. Returns false when the surface is untracked,
+/// has subsurfaces or another role, or exceeds the role's size limit;
+/// callers swallow the request in that case.
+pub fn check_cursor_or_icon(surface: &Rc<WlSurface>, role: CursorOrIcon) -> bool {
+    let Ok(h) = surface.try_get_handler_ref::<ClientWlSurface>() else {
+        log::warn!("refusing {role:?} role for untracked surface {surface:?}");
+        return false;
+    };
+    if h.parent.is_some() || !h.children.borrow().is_empty() || h.xdg_surface.is_some() {
+        log::debug!("refusing {role:?} role for surface {surface:?} that already has a role");
+        return false;
+    }
+    if h.exceeds_dim(role.max_dim()) {
+        log::debug!("refusing {role:?} surface {surface:?}: too large");
+        return false;
+    }
+    h.cursor_or_icon.set(Some(role));
+    true
+}
+
+fn is_cursor_or_icon(surface: &Rc<WlSurface>) -> bool {
+    surface
+        .try_get_handler_ref::<ClientWlSurface>()
+        .is_ok_and(|h| h.cursor_or_icon.get().is_some())
 }
 
 impl WlSurfaceHandler for ClientWlSurface {
@@ -173,6 +221,12 @@ impl WlSurfaceHandler for ClientWlSurface {
 
     fn handle_commit(&mut self, slf: &Rc<WlSurface>) {
         log::debug!("commit {slf:?}");
+        if let Some(role) = self.cursor_or_icon.get()
+            && self.exceeds_dim(role.max_dim())
+        {
+            log::debug!("commit {slf:?} swallowed: {role:?} surface too large");
+            return;
+        }
         if !refresh_deco(slf, self) {
             return;
         }
@@ -615,6 +669,11 @@ impl WlSubcompositorHandler for ClientWlSubcompositor {
             util::fail_closed(slf, code, why);
             return;
         }
+        if is_cursor_or_icon(surface) || is_cursor_or_icon(parent) {
+            log::debug!("get_subsurface swallowed: cursor/icon surface involved");
+            id.set_handler(SwallowedWlSubsurface);
+            return;
+        }
         id.set_handler(ClientWlSubsurface {
             parent: parent.clone(),
             surface: surface.clone(),
@@ -634,6 +693,27 @@ impl WlSubcompositorHandler for ClientWlSubcompositor {
 struct ClientWlSubsurface {
     parent: Rc<WlSurface>,
     surface: Rc<WlSurface>,
+}
+
+/// Handler for wl_subsurface objects whose get_subsurface was swallowed
+/// because a cursor/icon surface was involved; requests are dropped and
+/// destroy only releases the client-side id.
+struct SwallowedWlSubsurface;
+
+impl WlSubsurfaceHandler for SwallowedWlSubsurface {
+    fn handle_destroy(&mut self, slf: &Rc<WlSubsurface>) {
+        slf.delete_id();
+    }
+
+    fn handle_set_position(&mut self, _slf: &Rc<WlSubsurface>, _x: i32, _y: i32) {}
+
+    fn handle_place_above(&mut self, _slf: &Rc<WlSubsurface>, _sibling: &Rc<WlSurface>) {}
+
+    fn handle_place_below(&mut self, _slf: &Rc<WlSubsurface>, _sibling: &Rc<WlSurface>) {}
+
+    fn handle_set_sync(&mut self, _slf: &Rc<WlSubsurface>) {}
+
+    fn handle_set_desync(&mut self, _slf: &Rc<WlSubsurface>) {}
 }
 
 impl WlSubsurfaceHandler for ClientWlSubsurface {
