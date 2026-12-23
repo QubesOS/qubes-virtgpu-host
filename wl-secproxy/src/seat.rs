@@ -106,9 +106,11 @@ impl WlPointerHandler for ProxyWlPointer {
             return;
         };
         self.last_xy = Some((surface_x, surface_y));
-        if let Ok(deco) = surface.try_get_handler_mut::<DecoSurface>() {
+        if let Ok(deco) = surface.try_get_handler_mut::<DecoSurface>()
+            && let Some(serial) = self.serial
+        {
             deco.pointer_motion(
-                self.serial.unwrap(),
+                serial,
                 surface_x,
                 surface_y,
                 self.wp_cursor_shape_device_v1.as_ref(),
