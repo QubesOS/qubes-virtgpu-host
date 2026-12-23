@@ -4,7 +4,9 @@ use {
         object::{Object, ObjectError},
         protocols::ObjectInterface,
         state::HandlerLock,
-        trans::{self, FlushResult, InputBuffer, OutputSwapchain, TransError, Transport},
+        trans::{
+            self, DrainedOutput, FlushResult, InputBuffer, OutputSwapchain, TransError, Transport,
+        },
         utils::free_list::FreeList,
     },
     std::{
@@ -80,6 +82,8 @@ pub enum EndpointError {
     Flush(#[source] TransError),
     #[error("could not read a message")]
     Read(#[source] TransError),
+    #[error("could not drain pending output")]
+    Drain(#[source] TransError),
     #[error("receiver object {} does not exist", .0)]
     NoReceiver(u32),
     #[error(transparent)]
@@ -172,8 +176,11 @@ impl Endpoint {
             .map_err(EndpointError::Read)
     }
 
-    pub(crate) fn drain_output(&self, max_bytes: usize) -> (Vec<u8>, Vec<(usize, Vec<OwnedFd>)>) {
-        self.outgoing.borrow_mut().drain_output(max_bytes)
+    pub(crate) fn drain_output(&self, max_bytes: usize) -> Result<DrainedOutput, EndpointError> {
+        self.outgoing
+            .borrow_mut()
+            .drain_output(max_bytes)
+            .map_err(EndpointError::Drain)
     }
 
     pub(crate) fn buffered_output_bytes(&self) -> usize {

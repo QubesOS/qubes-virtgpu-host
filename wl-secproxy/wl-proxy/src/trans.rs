@@ -52,6 +52,10 @@ pub(crate) struct MessageFormatter<'a> {
     valid_to_byte: &'a mut usize,
 }
 
+/// Output drained from a client endpoint: wayland bytes plus fd attachments
+/// as `(byte_offset, fds)` pairs with SCM_RIGHTS semantics.
+pub type DrainedOutput = (Vec<u8>, Vec<(usize, Vec<OwnedFd>)>);
+
 #[derive(Default)]
 pub(crate) struct OutputSwapchain {
     pending: VecDeque<Box<OutputBuffer>>,
@@ -72,6 +76,8 @@ pub enum TransError {
     MessageTooLarge(usize),
     #[error("message has a supposed length {0} that is not a multiple of {WORD_SIZE}")]
     MessageNotAligned(usize),
+    #[error("failed to duplicate fd")]
+    FdDuplicate(#[source] io::Error),
 }
 
 pub(crate) trait Transport {
@@ -402,7 +408,7 @@ impl OutputSwapchain {
     pub(crate) fn drain_output(
         &mut self,
         max_bytes: usize,
-    ) -> (Vec<u8>, Vec<(usize, Vec<OwnedFd>)>) {
+    ) -> Result<DrainedOutput, TransError> {
         let mut all_bytes = Vec::new();
         let mut all_fds: Vec<(usize, Vec<OwnedFd>)> = Vec::new();
         while all_bytes.len() < max_bytes {
@@ -428,14 +434,13 @@ impl OutputSwapchain {
                 }
                 let fdo = buf.fd_offsets.pop_front().unwrap();
                 let offset = base_offset + fdo.offset_bytes.saturating_sub(start);
-                let fds: Vec<OwnedFd> = buf
-                    .fds
-                    .drain(..fdo.num_fds)
-                    .map(|rc_fd| match Rc::try_unwrap(rc_fd) {
-                        Ok(fd) => fd,
-                        Err(rc) => rc.try_clone().expect("failed to duplicate fd"),
-                    })
-                    .collect();
+                let mut fds = Vec::with_capacity(fdo.num_fds);
+                for rc_fd in buf.fds.drain(..fdo.num_fds) {
+                    match Rc::try_unwrap(rc_fd) {
+                        Ok(fd) => fds.push(fd),
+                        Err(rc) => fds.push(rc.try_clone().map_err(TransError::FdDuplicate)?),
+                    }
+                }
                 all_fds.push((offset, fds));
             }
             buf.valid_from_byte = end;
@@ -446,6 +451,6 @@ impl OutputSwapchain {
                 self.stash.push(buf);
             }
         }
-        (all_bytes, all_fds)
+        Ok((all_bytes, all_fds))
     }
 }

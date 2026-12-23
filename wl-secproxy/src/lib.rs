@@ -15,7 +15,7 @@ use std::{fmt, os::fd::OwnedFd, rc::Rc};
 
 use wl_proxy::{
     client::Client,
-    state::{State, StateError},
+    state::{DrainedOutput, State, StateError},
 };
 
 mod buffer;
@@ -294,9 +294,9 @@ impl VirtualClient {
     ///
     /// At most `max_bytes` of data is drained; the rest remains buffered for
     /// the next call.
-    pub fn sendmsg(&self, max_bytes: usize) -> (Vec<u8>, Vec<(usize, Vec<OwnedFd>)>) {
+    pub fn sendmsg(&self, max_bytes: usize) -> Result<DrainedOutput, ProxyError> {
         self.check_buffered();
-        self.state.drain_client_output(&self.client, max_bytes)
+        Ok(self.state.drain_client_output(&self.client, max_bytes)?)
     }
 }
 

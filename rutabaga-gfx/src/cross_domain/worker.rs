@@ -345,7 +345,13 @@ impl CrossDomainWorker {
         proxy
             .dispatch_available()
             .map_err(|_| MagmaGpuError::WithContext("proxy dispatch failed"))?;
-        let (bytes, fds) = vc.sendmsg(CROSS_DOMAIN_MAX_SEND_RECV_SIZE);
+        let (bytes, fds) = match vc.sendmsg(CROSS_DOMAIN_MAX_SEND_RECV_SIZE) {
+            Ok(v) => v,
+            Err(e) => {
+                error!("Worker halting due to: proxy sendmsg failed: {e}");
+                return Err(MagmaGpuError::WithContext("proxy sendmsg failed").into());
+            }
+        };
         if bytes.is_empty() && fds.is_empty() {
             Ok(None)
         } else {

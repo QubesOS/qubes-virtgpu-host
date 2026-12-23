@@ -60,6 +60,8 @@ enum StateErrorKind {
     WriteToServer(#[source] EndpointError),
     #[error("could not dispatch server events")]
     DispatchEvents(#[source] EndpointError),
+    #[error("could not drain client output")]
+    DrainOutput(#[source] EndpointError),
     #[error("could not create a socket pair")]
     Socketpair(#[source] io::Error),
     #[error(transparent)]
@@ -246,13 +248,35 @@ impl State {
     fn flush_locked(&self, lock: &HandlerLock<'_>) -> Result<bool, StateError> {
         let mut did_work = false;
         did_work |= self.perform_writes(lock)?;
+        self.check_client_output_limits();
         did_work |= self.kill_clients();
         self.update_interests()?;
         Ok(did_work)
     }
 
+    /// Disconnects clients with too much undelivered output buffered, so a
+    /// client that stops reading cannot grow the proxy's memory without bound.
+    fn check_client_output_limits(&self) {
+        const MAX_BUFFERED_OUTPUT: usize = 1024 * 1024;
+        for pollable in self.pollables.borrow().values() {
+            let Pollable::Endpoint(EndpointWithClient {
+                client: Some(client),
+                ..
+            }) = pollable
+            else {
+                continue;
+            };
+            if client.buffered_output_bytes() > MAX_BUFFERED_OUTPUT {
+                self.add_client_to_kill(client);
+            }
+        }
+    }
+
     pub(crate) fn handle_delete_id(&self, server: &Endpoint, id: u32) {
-        let object = server.objects.borrow_mut().remove(&id).unwrap();
+        let Some(object) = server.objects.borrow_mut().remove(&id) else {
+            log::warn!("wl_display.delete_id for unknown object {id}");
+            return;
+        };
         let core = object.core();
         core.server_obj_id.take();
         server.idl.release(id);
@@ -829,8 +853,11 @@ impl State {
         &self,
         client: &Rc<Client>,
         max_bytes: usize,
-    ) -> (Vec<u8>, Vec<(usize, Vec<OwnedFd>)>) {
-        client.endpoint.drain_output(max_bytes)
+    ) -> Result<DrainedOutput, StateError> {
+        Ok(client
+            .endpoint
+            .drain_output(max_bytes)
+            .map_err(StateErrorKind::DrainOutput)?)
     }
 
     /// Creates a new file-system acceptor and starts listening for connections.
