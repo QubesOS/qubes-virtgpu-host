@@ -5,7 +5,7 @@ use std::{
 
 use wl_proxy::{
     fixed::Fixed,
-    object::ObjectCoreApi,
+    object::{Object, ObjectCoreApi},
     protocols::{
         cursor_shape_v1::wp_cursor_shape_device_v1::{
             WpCursorShapeDeviceV1, WpCursorShapeDeviceV1Shape,
@@ -185,6 +185,9 @@ impl Deco {
     pub fn destroy(&self) {
         let _ = self.subsurface.try_send_destroy();
         let _ = self.wl_surface.try_send_destroy();
+        // Break the Deco <-> DecoSurface handler reference cycle so the
+        // pool's memfd and mapping are released once the last owner drops.
+        self.wl_surface.unset_handler();
         if let Some(buf) = self.buffer.borrow_mut().take() {
             let _ = buf.try_send_destroy();
         }

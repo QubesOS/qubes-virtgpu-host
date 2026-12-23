@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use wl_proxy::{
     fixed::Fixed,
@@ -97,11 +97,25 @@ impl ClientWlSurface {
 impl WlSurfaceHandler for ClientWlSurface {
     fn handle_destroy(&mut self, slf: &Rc<WlSurface>) {
         if let Some(xdg_surface) = self.xdg_surface.take()
-            && let Ok(h) = xdg_surface.try_get_handler_ref::<ClientXdgSurface>()
-            && let Some(deco) = &h.deco
+            && let Ok(mut h) = xdg_surface.try_get_handler_mut::<ClientXdgSurface>()
+            && let Some(deco) = h.deco.take()
         {
             deco.destroy();
         }
+        if let Some(parent) = self.parent.take() {
+            if let Ok(h) = parent.try_get_handler_mut::<ClientWlSurface>() {
+                h.children.borrow_mut().retain(|s| !Rc::ptr_eq(s, slf));
+            }
+            *self.subsurface.borrow_mut() = None;
+        }
+        // The spec unmaps subsurfaces whose parent is destroyed; detach them
+        // from the dead tree so no links pin it alive.
+        for child in self.children.borrow().iter() {
+            if let Ok(mut h) = child.try_get_handler_mut::<ClientWlSurface>() {
+                h.parent = None;
+            }
+        }
+        self.children.borrow_mut().clear();
         slf.send_destroy();
     }
 
@@ -603,15 +617,17 @@ impl ZxdgToplevelDecorationV1Handler for ClientZxdgToplevelDecorationV1 {
         mode: ZxdgToplevelDecorationV1Mode,
     ) {
         let toplevel_handler = self.toplevel.get_handler_ref::<ClientXdgToplevel>();
-        toplevel_handler
-            .deco
-            .set_prefers_ssd(mode == ZxdgToplevelDecorationV1Mode::SERVER_SIDE);
+        if let Some(deco) = toplevel_handler.deco.upgrade() {
+            deco.set_prefers_ssd(mode == ZxdgToplevelDecorationV1Mode::SERVER_SIDE);
+        }
         slf.send_configure(mode);
     }
 
     fn handle_unset_mode(&mut self, slf: &Rc<ZxdgToplevelDecorationV1>) {
         let toplevel_handler = self.toplevel.get_handler_ref::<ClientXdgToplevel>();
-        toplevel_handler.deco.set_prefers_ssd(false);
+        if let Some(deco) = toplevel_handler.deco.upgrade() {
+            deco.set_prefers_ssd(false);
+        }
         slf.send_configure(ZxdgToplevelDecorationV1Mode::CLIENT_SIDE);
     }
 }
@@ -629,8 +645,8 @@ impl XdgWmBaseHandler for ClientXdgWmBase {
     ) {
         let mut surf_handler = surface.get_handler_mut::<ClientWlSurface>();
         if let Some(old) = surf_handler.xdg_surface.replace(id.clone())
-            && let Ok(old_h) = old.try_get_handler_ref::<ClientXdgSurface>()
-            && let Some(deco) = &old_h.deco
+            && let Ok(mut old_h) = old.try_get_handler_mut::<ClientXdgSurface>()
+            && let Some(deco) = old_h.deco.take()
         {
             deco.destroy();
         }
@@ -655,6 +671,18 @@ struct ClientXdgSurface {
 }
 
 impl XdgSurfaceHandler for ClientXdgSurface {
+    fn handle_destroy(&mut self, slf: &Rc<XdgSurface>) {
+        if let Some(deco) = self.deco.take() {
+            deco.destroy();
+        }
+        if let Ok(mut h) = self.surface.try_get_handler_mut::<ClientWlSurface>()
+            && h.xdg_surface.as_ref().is_some_and(|s| Rc::ptr_eq(s, slf))
+        {
+            h.xdg_surface = None;
+        }
+        slf.send_destroy();
+    }
+
     fn handle_get_toplevel(&mut self, slf: &Rc<XdgSurface>, id: &Rc<XdgToplevel>) {
         if let Some(old) = self.deco.take() {
             old.destroy();
@@ -667,7 +695,7 @@ impl XdgSurfaceHandler for ClientXdgSurface {
                 return;
             }
         };
-        id.set_handler(ClientXdgToplevel::new(&deco));
+        id.set_handler(ClientXdgToplevel::new(slf, &deco));
         self.deco = Some(deco.clone());
         slf.send_get_toplevel(id);
         if let Ok(surf_h) = self.surface.try_get_handler_ref::<ClientWlSurface>() {
@@ -730,12 +758,16 @@ impl XdgSurfaceHandler for ClientXdgSurface {
 }
 
 struct ClientXdgToplevel {
-    deco: Rc<Deco>,
+    xdg_surface: Rc<XdgSurface>,
+    deco: Weak<Deco>,
 }
 
 impl ClientXdgToplevel {
-    fn new(deco: &Rc<Deco>) -> ClientXdgToplevel {
-        ClientXdgToplevel { deco: deco.clone() }
+    fn new(xdg_surface: &Rc<XdgSurface>, deco: &Rc<Deco>) -> ClientXdgToplevel {
+        ClientXdgToplevel {
+            xdg_surface: xdg_surface.clone(),
+            deco: Rc::downgrade(deco),
+        }
     }
 }
 
@@ -747,6 +779,19 @@ enum ToplevelState {
 }
 
 impl XdgToplevelHandler for ClientXdgToplevel {
+    fn handle_destroy(&mut self, slf: &Rc<XdgToplevel>) {
+        if let Some(deco) = self.deco.upgrade() {
+            deco.destroy();
+            if let Ok(mut h) = self.xdg_surface.try_get_handler_mut::<ClientXdgSurface>()
+                && h.deco.as_ref().is_some_and(|d| Rc::ptr_eq(d, &deco))
+            {
+                h.deco = None;
+            }
+        }
+        self.deco = Weak::new();
+        slf.send_destroy();
+    }
+
     fn handle_set_title(&mut self, slf: &Rc<XdgToplevel>, title: &str) {
         slf.send_set_title(title);
     }
@@ -846,11 +891,14 @@ impl XdgToplevelHandler for ClientXdgToplevel {
             ToplevelState::Fullscreen => outer_state.push(XdgToplevelState::FULLSCREEN),
         };
 
-        self.deco.set_active(activated);
-        self.deco
-            .set_fullscreen(top_state == ToplevelState::Fullscreen);
-        self.deco.set_restricted_edges(restricted_edges);
-        let (width, height) = self.deco.transform_configure(width, height);
+        let (width, height) = if let Some(deco) = self.deco.upgrade() {
+            deco.set_active(activated);
+            deco.set_fullscreen(top_state == ToplevelState::Fullscreen);
+            deco.set_restricted_edges(restricted_edges);
+            deco.transform_configure(width, height)
+        } else {
+            (width, height)
+        };
         // SAFETY: Converting a Vec<XdgToplevelState> (u32 newtype) back to bytes
         // for the wire format; the states are plain u32 values.
         let (_prefix, states, _suffix) = unsafe { outer_state.align_to::<u8>() };
