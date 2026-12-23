@@ -10,6 +10,7 @@ use wl_proxy::{
         cursor_shape_v1::wp_cursor_shape_device_v1::{
             WpCursorShapeDeviceV1, WpCursorShapeDeviceV1Shape,
         },
+        viewporter::wp_viewport::WpViewport,
         wayland::{
             wl_buffer::WlBuffer,
             wl_pointer::WlPointerButtonState,
@@ -43,10 +44,12 @@ pub struct Deco {
     border_size: i32,
 
     wl_surface: Rc<WlSurface>,
+    viewport: Rc<WpViewport>,
     subsurface: Rc<WlSubsurface>,
     toplevel: Rc<XdgToplevel>,
     pool: RefCell<SimpleBufferPool>,
     buffer: RefCell<Option<Rc<WlBuffer>>>,
+    color: Cell<Option<u32>>,
     globals: Rc<Globals>,
 }
 
@@ -156,6 +159,8 @@ impl Deco {
         let wl_surface = globals.wl_compositor.new_send_create_surface();
         log::debug!("creating deco for surface {host_surface:?} -> {wl_surface:?}");
         wl_surface.set_forward_to_client(false);
+        let viewport = globals.wp_viewporter.new_send_get_viewport(&wl_surface);
+        viewport.set_forward_to_client(false);
         let subsurface = globals
             .wl_subcompositor
             .new_send_get_subsurface(&wl_surface, host_surface);
@@ -168,10 +173,12 @@ impl Deco {
             next_params: RefCell::new(Default::default()),
             border_size: i32::from(globals.config.thickness),
             wl_surface: wl_surface.clone(),
+            viewport,
             subsurface,
             toplevel: toplevel.clone(),
             pool: RefCell::new(pool),
             buffer: RefCell::new(None),
+            color: Cell::new(None),
             globals: globals.clone(),
         });
         wl_surface.set_handler(DecoSurface(deco.clone()));
@@ -184,6 +191,7 @@ impl Deco {
 
     pub fn destroy(&self) {
         let _ = self.subsurface.try_send_destroy();
+        let _ = self.viewport.try_send_destroy();
         let _ = self.wl_surface.try_send_destroy();
         // Break the Deco <-> DecoSurface handler reference cycle so the
         // pool's memfd and mapping are released once the last owner drops.
@@ -279,20 +287,17 @@ impl Deco {
             height.clamp(0, MAX_SURFACE_DIM),
         );
 
-        let mut pool = self.pool.borrow_mut();
-        let (buf, map) = pool.buffer(width, height)?;
-        // SAFETY: The mapping is a multiple of 4 bytes (width * height * 4)
-        // and properly aligned for u32 access.
-        let (pre, pix, post) = unsafe { map.align_to_mut::<u32>() };
-        assert!(pre.is_empty() && post.is_empty());
         let bg_argb = self.globals.config.background.to_argb8888(params.is_active);
-        pix.fill(bg_argb);
-
-        self.wl_surface.send_attach(Some(&buf), 0, 0);
-        if let Some(old) = self.buffer.replace(Some(buf)) {
-            let _ = old.try_send_destroy();
+        if self.color.get() != Some(bg_argb) {
+            let buf = self.create_pixel_buffer(bg_argb)?;
+            self.wl_surface.send_attach(Some(&buf), 0, 0);
+            if let Some(old) = self.buffer.replace(Some(buf)) {
+                let _ = old.try_send_destroy();
+            }
+            self.color.set(Some(bg_argb));
         }
-        self.wl_surface.send_damage_buffer(0, 0, width, height);
+        self.viewport.send_set_destination(width, height);
+        self.wl_surface.send_damage(0, 0, width, height);
         let b = self.border_size;
         let t = self.last_top_size();
         let input = self.globals.wl_compositor.new_send_create_region();
@@ -312,5 +317,26 @@ impl Deco {
             .send_set_position(bounds.x - b, bounds.y - t);
         self.wl_surface.send_commit();
         Ok(())
+    }
+
+    fn create_pixel_buffer(&self, argb: u32) -> Result<Rc<WlBuffer>, ProxyError> {
+        if let Some(mgr) = &self.globals.wp_single_pixel_buffer_manager_v1 {
+            let expand = |c: u32| c * 0x0101_0101;
+            let buf = mgr.new_send_create_u32_rgba_buffer(
+                expand((argb >> 16) & 0xff),
+                expand((argb >> 8) & 0xff),
+                expand(argb & 0xff),
+                expand((argb >> 24) & 0xff),
+            );
+            buf.set_forward_to_client(false);
+            return Ok(buf);
+        }
+        let mut pool = self.pool.borrow_mut();
+        let (buf, map) = pool.buffer(1, 1)?;
+        // SAFETY: The mapping is 4 bytes and properly aligned for u32 access.
+        let (pre, pix, post) = unsafe { map.align_to_mut::<u32>() };
+        assert!(pre.is_empty() && post.is_empty());
+        pix[0] = argb;
+        Ok(buf)
     }
 }
