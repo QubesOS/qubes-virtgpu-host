@@ -10,6 +10,7 @@ use wl_proxy::{
         viewporter::wp_viewporter::WpViewporter,
         wayland::{
             wl_compositor::WlCompositor,
+            wl_data_device_manager::WlDataDeviceManager,
             wl_registry::{WlRegistry, WlRegistryHandler},
             wl_shm::WlShm,
         },
@@ -37,6 +38,7 @@ pub struct Globals {
     pub config: SecProxyConfig,
     pub wl_display: Rc<WlDisplay>,
     pub wl_compositor: Rc<WlCompositor>,
+    pub wl_data_device_manager: Rc<WlDataDeviceManager>,
     pub wl_shm: Rc<WlShm>,
     pub wl_subcompositor: Rc<WlSubcompositor>,
     pub wp_viewporter: Rc<WpViewporter>,
@@ -55,6 +57,7 @@ fn guest_global_allowed(interface: ObjectInterface) -> bool {
     matches!(
         interface,
         WlCompositor
+            | WlDataDeviceManager
             | WlShm
             | WlSubcompositor
             | WlSeat
@@ -198,6 +201,7 @@ impl WlRegistryHandler for ProxyWlRegistry {
         }
         match interface {
             WlCompositor::INTERFACE => bind!(wl_compositor, WlCompositor, 6),
+            WlDataDeviceManager::INTERFACE => bind!(wl_data_device_manager, WlDataDeviceManager, 4),
             WlShm::INTERFACE => bind!(wl_shm, WlShm, 2),
             WlSubcompositor::INTERFACE => bind!(wl_subcompositor, WlSubcompositor, 1),
             WpViewporter::INTERFACE => bind!(wp_viewporter, WpViewporter, 1),
@@ -266,6 +270,7 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
             };
         }
         expect!(wl_compositor);
+        expect!(wl_data_device_manager);
         expect!(wl_shm);
         expect!(wl_subcompositor);
         expect!(wp_viewporter);
@@ -273,6 +278,7 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
         let globals = Rc::new(Globals {
             config: display.config,
             wl_display: self.wl_display.clone(),
+            wl_data_device_manager,
             wl_compositor,
             wl_shm,
             wl_subcompositor,
@@ -310,6 +316,7 @@ pub struct ClientWlDisplay {
     initial_seats: HashMap<u32, u32>,
 
     wl_compositor: Option<Rc<WlCompositor>>,
+    wl_data_device_manager: Option<Rc<WlDataDeviceManager>>,
     wl_shm: Option<Rc<WlShm>>,
     wl_subcompositor: Option<Rc<WlSubcompositor>>,
     wp_viewporter: Option<Rc<WpViewporter>>,
@@ -346,6 +353,7 @@ impl ClientWlDisplay {
             seats: HashMap::new(),
             initial_seats: HashMap::new(),
             wl_compositor: None,
+            wl_data_device_manager: None,
             wl_shm: None,
             wl_subcompositor: None,
             wp_viewporter: None,
