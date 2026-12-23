@@ -26,7 +26,7 @@ use crate::{
     ProxyError,
     buffer::SimpleBufferPool,
     globals::Globals,
-    util::{Bounds, Edges, MAX_SURFACE_DIM},
+    util::{Bounds, Edges, MAX_UNION_DIM},
 };
 
 #[derive(Default, Debug, Clone, PartialEq)]
@@ -301,8 +301,8 @@ impl Deco {
         self.last_params.replace(params.clone());
         let (width, height) = self.transform_size(bounds.width, bounds.height);
         let (width, height) = (
-            width.clamp(0, MAX_SURFACE_DIM),
-            height.clamp(0, MAX_SURFACE_DIM),
+            width.clamp(0, MAX_UNION_DIM + self.border_size * 2),
+            height.clamp(0, MAX_UNION_DIM + self.last_top_size() + self.border_size),
         );
 
         let bg_argb = self.globals.config.background.to_argb8888(params.is_active);

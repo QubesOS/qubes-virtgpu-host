@@ -38,7 +38,10 @@ use crate::{
     client_buffer,
     deco::Deco,
     globals::Globals,
-    util::{self, Bounds, Edges, MAX_CURSOR_DIM, MAX_DND_ICON_DIM, MAX_SURFACE_DIM},
+    util::{
+        self, Bounds, CLAMP_MARGIN, Edges, MAX_CURSOR_DIM, MAX_DND_ICON_DIM, MAX_SURFACE_DIM,
+        MAX_UNION_DIM,
+    },
 };
 
 pub struct ClientWlCompositor;
@@ -248,8 +251,6 @@ impl WlSurfaceHandler for ClientWlSurface {
     }
 }
 
-const CLAMP_MARGIN: i32 = 128;
-
 #[derive(Clone)]
 struct SurfData {
     pos: (i32, i32),
@@ -326,8 +327,8 @@ fn cap_bounds(b: Bounds) -> Bounds {
     Bounds {
         x: b.x,
         y: b.y,
-        width: b.width.min(MAX_SURFACE_DIM),
-        height: b.height.min(MAX_SURFACE_DIM),
+        width: b.width.min(MAX_UNION_DIM),
+        height: b.height.min(MAX_UNION_DIM),
     }
 }
 

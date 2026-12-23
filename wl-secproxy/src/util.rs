@@ -1,9 +1,18 @@
 use wl_proxy::object::ObjectCoreApi;
 
-/// Upper bound for any surface/viewport/deco dimension the proxy tracks,
-/// forwards, or allocates for. Guest shm buffers themselves are not
-/// restricted; only sizes derived from them are clamped here.
+/// Upper bound for guest content dimensions the proxy tracks or forwards.
+/// Guest shm buffers themselves are not restricted; only sizes derived from
+/// them are clamped here. The decoration may exceed this by its border
+/// overhead (see MAX_UNION_DIM).
 pub const MAX_SURFACE_DIM: i32 = 8192;
+
+/// How far a subsurface may stick out beyond the main surface before the
+/// proxy slides it back.
+pub const CLAMP_MARGIN: i32 = 128;
+
+/// Upper bound for the content union the decoration covers: a main surface
+/// and a subsurface both at the size cap, plus overhang on both sides.
+pub const MAX_UNION_DIM: i32 = 2 * MAX_SURFACE_DIM + 2 * CLAMP_MARGIN;
 
 /// Upper bound for the display size of cursor surfaces; larger ones are
 /// swallowed rather than shown.
