@@ -5,6 +5,11 @@ use wl_proxy::{
     object::{Object, ObjectCoreApi, ObjectUtils},
     protocols::{
         cursor_shape_v1::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
+        tablet_v2::{
+            zwp_tablet_manager_v2::{ZwpTabletManagerV2, ZwpTabletManagerV2Handler},
+            zwp_tablet_seat_v2::{ZwpTabletSeatV2, ZwpTabletSeatV2Handler},
+            zwp_tablet_tool_v2::{ZwpTabletToolV2, ZwpTabletToolV2Handler},
+        },
         wayland::{
             wl_pointer::{WlPointer, WlPointerButtonState, WlPointerHandler},
             wl_seat::{WlSeat, WlSeatCapability, WlSeatHandler},
@@ -156,6 +161,51 @@ impl WlPointerHandler for GuestWlPointer {
     fn handle_set_cursor(
         &mut self,
         slf: &Rc<WlPointer>,
+        serial: u32,
+        surface: Option<&Rc<WlSurface>>,
+        hotspot_x: i32,
+        hotspot_y: i32,
+    ) {
+        if let Some(surface) = surface
+            && !xdg::check_cursor_or_icon(surface, xdg::CursorOrIcon::Cursor)
+        {
+            return;
+        }
+        slf.send_set_cursor(serial, surface, hotspot_x, hotspot_y);
+    }
+}
+
+/// Handler for the guest's own zwp_tablet_manager_v2 bind. Only get_tablet_seat
+/// is mediated (to reach the tool objects); everything else forwards by default.
+pub struct GuestZwpTabletManagerV2;
+
+impl ZwpTabletManagerV2Handler for GuestZwpTabletManagerV2 {
+    fn handle_get_tablet_seat(
+        &mut self,
+        slf: &Rc<ZwpTabletManagerV2>,
+        tablet_seat: &Rc<ZwpTabletSeatV2>,
+        seat: &Rc<WlSeat>,
+    ) {
+        tablet_seat.set_handler(GuestZwpTabletSeatV2);
+        slf.send_get_tablet_seat(tablet_seat, seat);
+    }
+}
+
+struct GuestZwpTabletSeatV2;
+
+impl ZwpTabletSeatV2Handler for GuestZwpTabletSeatV2 {
+    fn handle_tool_added(&mut self, slf: &Rc<ZwpTabletSeatV2>, id: &Rc<ZwpTabletToolV2>) {
+        id.set_handler(GuestZwpTabletToolV2);
+        slf.send_tool_added(id);
+    }
+}
+
+struct GuestZwpTabletToolV2;
+
+impl ZwpTabletToolV2Handler for GuestZwpTabletToolV2 {
+    fn handle_set_cursor(
+        &mut self,
+        slf: &Rc<ZwpTabletToolV2>,
         serial: u32,
         surface: Option<&Rc<WlSurface>>,
         hotspot_x: i32,

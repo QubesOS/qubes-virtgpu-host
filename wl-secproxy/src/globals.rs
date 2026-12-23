@@ -7,6 +7,7 @@ use wl_proxy::{
         ObjectInterface,
         linux_dmabuf_v1::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
         single_pixel_buffer_v1::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
+        tablet_v2::zwp_tablet_manager_v2::ZwpTabletManagerV2,
         viewporter::wp_viewporter::WpViewporter,
         wayland::{
             wl_compositor::WlCompositor,
@@ -140,6 +141,9 @@ impl WlRegistryHandler for ClientWlRegistry {
             WlDataDeviceManager::INTERFACE => id
                 .downcast::<WlDataDeviceManager>()
                 .set_handler(crate::data_device::GuestWlDataDeviceManager),
+            ZwpTabletManagerV2::INTERFACE => id
+                .downcast::<ZwpTabletManagerV2>()
+                .set_handler(crate::seat::GuestZwpTabletManagerV2),
             ZwpLinuxDmabufV1::INTERFACE => id
                 .downcast::<ZwpLinuxDmabufV1>()
                 .set_handler(crate::client_buffer::ClientZwpLinuxDmabufV1),
