@@ -171,6 +171,10 @@ impl WlPointerHandler for GuestWlPointer {
         {
             return;
         }
+        let (hotspot_x, hotspot_y) = match surface {
+            Some(surface) => xdg::clamp_cursor_hotspot(surface, hotspot_x, hotspot_y),
+            None => (hotspot_x, hotspot_y),
+        };
         slf.send_set_cursor(serial, surface, hotspot_x, hotspot_y);
     }
 }
@@ -216,6 +220,10 @@ impl ZwpTabletToolV2Handler for GuestZwpTabletToolV2 {
         {
             return;
         }
+        let (hotspot_x, hotspot_y) = match surface {
+            Some(surface) => xdg::clamp_cursor_hotspot(surface, hotspot_x, hotspot_y),
+            None => (hotspot_x, hotspot_y),
+        };
         slf.send_set_cursor(serial, surface, hotspot_x, hotspot_y);
     }
 }

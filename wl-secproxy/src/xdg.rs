@@ -147,6 +147,15 @@ pub fn check_cursor_or_icon(surface: &Rc<WlSurface>, role: CursorOrIcon) -> bool
     true
 }
 
+pub fn clamp_cursor_hotspot(surface: &Rc<WlSurface>, x: i32, y: i32) -> (i32, i32) {
+    let size = surface
+        .try_get_handler_ref::<ClientWlSurface>()
+        .ok()
+        .and_then(|h| h.effective_size());
+    let (w, h) = size.unwrap_or((MAX_CURSOR_DIM, MAX_CURSOR_DIM));
+    (x.clamp(0, w), y.clamp(0, h))
+}
+
 fn is_cursor_or_icon(surface: &Rc<WlSurface>) -> bool {
     surface
         .try_get_handler_ref::<ClientWlSurface>()
