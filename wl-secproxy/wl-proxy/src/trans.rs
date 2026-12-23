@@ -365,6 +365,13 @@ impl Drop for MessageFormatter<'_> {
 }
 
 impl OutputSwapchain {
+    pub(crate) fn pending_bytes(&self) -> usize {
+        self.pending
+            .iter()
+            .map(|buf| buf.valid_to_byte - buf.valid_from_byte)
+            .sum()
+    }
+
     pub(crate) fn formatter(&mut self) -> MessageFormatter<'_> {
         if let Some(last) = self.pending.back_mut()
             && let Some(fmt) = last.formatter()

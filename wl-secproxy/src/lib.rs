@@ -260,13 +260,25 @@ pub struct VirtualClient {
     client: Rc<Client>,
 }
 
+/// Maximum bytes of outgoing data buffered for a virtual client.
+const MAX_BUFFERED_OUTPUT: usize = 1024 * 1024;
+
 impl VirtualClient {
+    fn check_buffered(&self) {
+        if self.client.buffered_output_bytes() > MAX_BUFFERED_OUTPUT {
+            util::fail_closed(self.client.display(), "client output buffer limit exceeded");
+        }
+    }
+
     /// Receives wayland bytes + fds from the virtual client (guest → proxy).
     ///
     /// Parses and dispatches all complete messages synchronously. Outgoing
     /// messages to the compositor are flushed before returning.
     pub fn recvmsg(&self, data: &[u8], fds: Vec<OwnedFd>) -> Result<(), ProxyError> {
-        Ok(self.state.feed_client_data(&self.client, data, fds)?)
+        self.check_buffered();
+        self.state.feed_client_data(&self.client, data, fds)?;
+        self.check_buffered();
+        Ok(())
     }
 
     /// Sends pending wayland bytes + fds to the virtual client (proxy → guest).
@@ -278,6 +290,7 @@ impl VirtualClient {
     /// At most `max_bytes` of data is drained; the rest remains buffered for
     /// the next call.
     pub fn sendmsg(&self, max_bytes: usize) -> (Vec<u8>, Vec<(usize, Vec<OwnedFd>)>) {
+        self.check_buffered();
         self.state.drain_client_output(&self.client, max_bytes)
     }
 }

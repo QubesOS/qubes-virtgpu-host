@@ -65,6 +65,12 @@ impl Client {
         &self.display
     }
 
+    /// Returns the number of bytes of outgoing data currently buffered for
+    /// this client and not yet drained or flushed.
+    pub fn buffered_output_bytes(&self) -> usize {
+        self.endpoint.buffered_output_bytes()
+    }
+
     /// Disconnects this client.
     ///
     /// The [`ClientHandler::disconnected`] event is not emitted.

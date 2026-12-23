@@ -176,6 +176,10 @@ impl Endpoint {
         self.outgoing.borrow_mut().drain_output(max_bytes)
     }
 
+    pub(crate) fn buffered_output_bytes(&self) -> usize {
+        self.outgoing.borrow().pending_bytes()
+    }
+
     pub(crate) fn read_messages(
         &self,
         _lock: &HandlerLock<'_>,
