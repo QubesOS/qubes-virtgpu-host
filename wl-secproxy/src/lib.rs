@@ -185,7 +185,10 @@ impl SecProxy {
     /// The `server_fd` should be a connected `SOCK_STREAM` unix socket to the host
     /// compositor's Wayland display.
     pub fn new(config: SecProxyConfig, server_fd: &Rc<OwnedFd>) -> Result<Self, ProxyError> {
-        let state = State::builder().with_server_fd(server_fd).build()?;
+        let state = State::builder()
+            .with_server_fd(server_fd)
+            .with_security_context()
+            .build()?;
         Ok(Self { state, config })
     }
 
@@ -314,7 +317,7 @@ pub fn run_standalone(
 ) -> Result<(), ProxyError> {
     use wl_proxy::simple::SimpleProxy;
 
-    let server = SimpleProxy::new().map_err(|e| {
+    let server = SimpleProxy::new_with_security_context().map_err(|e| {
         ProxyError::Io(std::io::Error::other(format!(
             "could not create acceptor: {e}"
         )))

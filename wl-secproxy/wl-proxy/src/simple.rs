@@ -31,6 +31,7 @@ use {
 /// each client that connects to the acceptor.
 pub struct SimpleProxy {
     acceptor: Rc<Acceptor>,
+    security_context: bool,
 }
 
 /// An error returned by a [`SimpleProxy`].
@@ -51,8 +52,18 @@ enum SimpleProxyErrorKind {
 impl SimpleProxy {
     /// Creates a new [`SimpleProxy`].
     pub fn new() -> Result<SimpleProxy, SimpleProxyError> {
+        Self::new_inner(false)
+    }
+
+    /// Creates a proxy that reconnects through host security-context listeners when available.
+    pub fn new_with_security_context() -> Result<SimpleProxy, SimpleProxyError> {
+        Self::new_inner(true)
+    }
+
+    fn new_inner(security_context: bool) -> Result<SimpleProxy, SimpleProxyError> {
         Ok(Self {
             acceptor: Acceptor::new(1000, false).map_err(SimpleProxyErrorKind::CreateAcceptor)?,
+            security_context,
         })
     }
 
@@ -76,6 +87,7 @@ impl SimpleProxy {
         // Keyed by client: an entry holds a pipe fd and must go away when its client's thread ends.
         let destructors = Mutex::new(Some(HashMap::new()));
         let destructors = &destructors;
+        let security_context = self.security_context;
         let err = thread::scope(|s| {
             let _stop_all_proxies = OnDrop::new(|| *destructors.lock().unwrap() = None);
             loop {
@@ -89,7 +101,11 @@ impl SimpleProxy {
                 let res = thread::Builder::new()
                     .name(name.clone())
                     .spawn_scoped(s, move || {
-                        let state = State::builder().with_log_prefix(&name).build();
+                        let mut builder = State::builder().with_log_prefix(&name);
+                        if security_context {
+                            builder = builder.with_security_context();
+                        }
+                        let state = builder.build();
                         let state = match state {
                             Ok(s) => s,
                             Err(e) => {

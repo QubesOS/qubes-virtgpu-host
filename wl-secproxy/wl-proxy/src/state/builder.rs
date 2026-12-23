@@ -27,6 +27,7 @@ pub struct StateBuilder {
     server: Option<Server>,
     log: bool,
     log_prefix: String,
+    security_context: bool,
 }
 
 enum Server {
@@ -52,6 +53,7 @@ impl StateBuilder {
             server: Default::default(),
             log: var(WL_PROXY_DEBUG).as_deref() == Ok("1"),
             log_prefix: Default::default(),
+            security_context: false,
         }
     }
 
@@ -66,12 +68,37 @@ impl StateBuilder {
     /// - Otherwise, the display name from the `WAYLAND_DISPLAY` environment variable is
     ///   used.
     pub fn build(self) -> Result<Rc<State>, StateError> {
+        let server_fd = self.resolve_server()?;
+        let state = self.build_inner(server_fd)?;
+        if !self.security_context || state.server.is_none() {
+            return Ok(state);
+        }
+        let setup = match super::security_context::establish(&state) {
+            Ok(setup) => setup,
+            Err(e) => {
+                state.destroy();
+                return Err(e);
+            }
+        };
+        let Some(setup) = setup else {
+            return Ok(state);
+        };
+        state.destroy();
+        drop(state);
+        let new_state = self.build_inner(Some(setup.server_fd))?;
+        new_state
+            .security_context_close_fd
+            .replace(Some(setup.close_fd));
+        Ok(new_state)
+    }
+
+    fn resolve_server(&self) -> Result<Option<Rc<OwnedFd>>, StateError> {
         let server_fd = 'fd: {
-            let display_name = match self.server {
+            let display_name = match &self.server {
                 None => None,
                 Some(Server::None) => break 'fd None,
-                Some(Server::Fd(fd)) => break 'fd Some(fd),
-                Some(Server::DisplayName(n)) => Some(n),
+                Some(Server::Fd(fd)) => break 'fd Some(fd.clone()),
+                Some(Server::DisplayName(n)) => Some(n.clone()),
             };
             if display_name.is_none()
                 && let Some(wayland_socket) = var_os(WAYLAND_SOCKET)
@@ -121,6 +148,10 @@ impl StateBuilder {
                 .map_err(|e| StateErrorKind::Connect(name.to_string(), e.into()))?;
             Some(Rc::new(socket))
         };
+        Ok(server_fd)
+    }
+
+    fn build_inner(&self, server_fd: Option<Rc<OwnedFd>>) -> Result<Rc<State>, StateError> {
         let mut endpoints = HashMap::new();
         let mut server = None;
         if let Some(server_fd) = &server_fd {
@@ -165,6 +196,7 @@ impl StateBuilder {
             poller,
             next_pollable_id: Cell::new(StaticPollableIds::LENGTH),
             server,
+            security_context_close_fd: Default::default(),
             destroyed: Default::default(),
             handler: Default::default(),
             pollables: RefCell::new(endpoints),
@@ -231,6 +263,12 @@ impl StateBuilder {
     /// Sets the server file descriptor to connect to.
     pub fn with_server_fd(mut self, fd: &Rc<OwnedFd>) -> Self {
         self.server = Some(Server::Fd(fd.clone()));
+        self
+    }
+
+    /// Reconnects through a compositor security-context listener when one is available.
+    pub fn with_security_context(mut self) -> Self {
+        self.security_context = true;
         self
     }
 

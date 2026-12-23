@@ -8,7 +8,7 @@ use {
         client::Client,
         endpoint::{Endpoint, EndpointError},
         handler::HandlerHolder,
-        object::{Object, ObjectCoreApi, ObjectErrorKind, ObjectPrivate},
+        object::{Object, ObjectCoreApi, ObjectError, ObjectErrorKind, ObjectPrivate},
         poll::{self, PollError, PollEvent, Poller},
         protocols::wayland::wl_display::WlDisplay,
         trans::{FlushResult, TransError},
@@ -40,6 +40,7 @@ pub use {
 
 mod builder;
 mod destructor;
+pub(super) mod security_context;
 
 /// An error emitted by a [`State`].
 #[derive(Debug, Error)]
@@ -92,6 +93,10 @@ enum StateErrorKind {
     PollError(PollError),
     #[error("Could not create an eventfd")]
     CreateEventfd(#[source] io::Error),
+    #[error("security context setup I/O error")]
+    SecurityContextIo(#[source] io::Error),
+    #[error("security context request failed")]
+    SecurityContextRequest(#[source] ObjectError),
 }
 
 /// The proxy state.
@@ -149,6 +154,7 @@ pub struct State {
     poller: Poller,
     next_pollable_id: Cell<u64>,
     pub(crate) server: Option<Rc<Endpoint>>,
+    pub(crate) security_context_close_fd: RefCell<Option<OwnedFd>>,
     pub(crate) destroyed: Cell<bool>,
     handler: HandlerHolder<dyn StateHandler>,
     pollables: RefCell<HashMap<u64, Pollable>>,
@@ -993,6 +999,7 @@ impl State {
         if self.destroyed.replace(true) {
             return;
         }
+        self.security_context_close_fd.take();
         let objects = &mut *self.object_stash.borrow();
         for pollable in self.pollables.borrow().values() {
             let fd = match pollable {
