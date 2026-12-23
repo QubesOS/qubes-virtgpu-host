@@ -98,7 +98,7 @@ impl WlRegistryHandler for ClientWlRegistry {
                 id.interface().name(),
                 id.version()
             );
-            crate::util::fail_closed(slf, "invalid wl_registry.bind");
+            crate::util::fail_closed(slf, 1, "invalid wl_registry.bind");
             return;
         }
         match id.interface() {
@@ -246,7 +246,7 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
                             "Server does not support required global {}",
                             stringify!($field)
                         );
-                        crate::util::fail_closed(&self.wl_display, "missing required global");
+                        crate::util::fail_closed(&self.wl_display, 1, "missing required global");
                         return;
                     }
                 };

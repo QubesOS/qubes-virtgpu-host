@@ -8,11 +8,10 @@ pub struct Bounds {
     pub height: i32,
 }
 
-pub fn fail_closed<O: wl_proxy::object::Object>(object: &std::rc::Rc<O>, why: &str) {
+pub fn fail_closed<O: wl_proxy::object::Object>(object: &std::rc::Rc<O>, code: u32, why: &str) {
     log::error!("{why}: tearing down the proxy");
     if let Some(client) = object.client() {
-        // wl_display error code 1: invalid_method
-        client.display().send_error(object.clone(), 1, why);
+        client.display().send_error(object.clone(), code, why);
     }
     object.state().destroy();
 }

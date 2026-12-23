@@ -374,7 +374,7 @@ fn deco_update(
     deco.set_union_bounds(cap_bounds(bounds));
     if let Err(e) = deco.handle_commit() {
         log::error!("decoration draw failed: {e}");
-        util::fail_closed(root, "decoration draw failed");
+        util::fail_closed(root, 1, "decoration draw failed");
         return false;
     }
     true
@@ -519,6 +519,40 @@ impl WpViewportHandler for ClientWpViewport {
     }
 }
 
+/// Validates a get_subsurface request per the wl_subcompositor spec, keeping
+/// the local parent/children bookkeeping acyclic: the surface must not
+/// already have a role (bad_surface) and the parent must not be the surface
+/// itself or one of its descendants (bad_parent).
+fn check_subsurface_pair(
+    surface: &Rc<WlSurface>,
+    parent: &Rc<WlSurface>,
+) -> Result<(), (u32, &'static str)> {
+    let mut cur = parent.clone();
+    loop {
+        if Rc::ptr_eq(&cur, surface) {
+            // wl_subcompositor.error.bad_parent
+            return Err((1, "subsurface parent is the surface or its descendant"));
+        }
+        let next = {
+            let Ok(h) = cur.try_get_handler_ref::<ClientWlSurface>() else {
+                break;
+            };
+            h.parent.clone()
+        };
+        let Some(next) = next else {
+            break;
+        };
+        cur = next;
+    }
+    if let Ok(h) = surface.try_get_handler_ref::<ClientWlSurface>()
+        && (h.subsurface.borrow().is_some() || h.xdg_surface.is_some())
+    {
+        // wl_subcompositor.error.bad_surface
+        return Err((0, "surface already has a role"));
+    }
+    Ok(())
+}
+
 pub struct ClientWlSubcompositor;
 
 impl WlSubcompositorHandler for ClientWlSubcompositor {
@@ -529,6 +563,10 @@ impl WlSubcompositorHandler for ClientWlSubcompositor {
         surface: &Rc<WlSurface>,
         parent: &Rc<WlSurface>,
     ) {
+        if let Err((code, why)) = check_subsurface_pair(surface, parent) {
+            util::fail_closed(slf, code, why);
+            return;
+        }
         id.set_handler(ClientWlSubsurface {
             parent: parent.clone(),
             surface: surface.clone(),
@@ -691,7 +729,7 @@ impl XdgSurfaceHandler for ClientXdgSurface {
             Ok(deco) => deco,
             Err(e) => {
                 log::error!("failed to create decoration: {e}");
-                util::fail_closed(slf, "decoration creation failed");
+                util::fail_closed(slf, 1, "decoration creation failed");
                 return;
             }
         };
@@ -720,7 +758,7 @@ impl XdgSurfaceHandler for ClientXdgSurface {
         positioner: &Rc<XdgPositioner>,
     ) {
         let Some(parent) = parent else {
-            util::fail_closed(slf, "popup without parent");
+            util::fail_closed(slf, 1, "popup without parent");
             return;
         };
         let parent_handler = parent.get_handler_ref::<ClientXdgSurface>();

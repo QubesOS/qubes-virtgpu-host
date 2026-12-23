@@ -266,7 +266,11 @@ const MAX_BUFFERED_OUTPUT: usize = 1024 * 1024;
 impl VirtualClient {
     fn check_buffered(&self) {
         if self.client.buffered_output_bytes() > MAX_BUFFERED_OUTPUT {
-            util::fail_closed(self.client.display(), "client output buffer limit exceeded");
+            util::fail_closed(
+                self.client.display(),
+                1,
+                "client output buffer limit exceeded",
+            );
         }
     }
 
