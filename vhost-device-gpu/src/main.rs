@@ -5,9 +5,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
 
-use std::{path::PathBuf, process::exit, rc::Rc, sync::Arc};
+use std::{path::PathBuf, process::exit, rc::Rc, str::FromStr, sync::Arc};
 
-use clap::{Parser, ValueEnum};
 use log::{error, info, warn};
 use qubes_virtgpu_host::{
     device::VhostUserGpuBackend,
@@ -19,7 +18,7 @@ use vhost::vhost_user::Listener;
 use vhost_user_backend::VhostUserDaemon;
 use vm_memory::{GuestMemoryAtomic, GuestMemoryMmap};
 
-#[derive(ValueEnum, Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
 #[repr(u64)]
 pub enum CapsetName {
     /// Cross-domain UNIX sockets for Wayland et al
@@ -27,6 +26,20 @@ pub enum CapsetName {
 
     /// GPU native contexts (vDRM)
     Drm = GpuCapset::DRM.bits(),
+}
+
+impl FromStr for CapsetName {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "cross-domain" => Ok(Self::CrossDomain),
+            "drm" => Ok(Self::Drm),
+            _ => Err(format!(
+                "unknown capset {s:?}, expected cross-domain or drm"
+            )),
+        }
+    }
 }
 
 impl From<CapsetName> for GpuCapset {
@@ -43,35 +56,99 @@ pub fn capset_names_into_capset(capset_names: impl IntoIterator<Item = CapsetNam
         .fold(GpuCapset::empty(), GpuCapset::union)
 }
 
-#[derive(Parser, Debug)]
-#[clap(author, version, about, long_about = None)]
+#[derive(Debug)]
 pub struct GpuArgs {
     /// vhost-user Unix domain socket.
-    #[clap(short, long, value_name = "SOCKET")]
     pub socket_path: PathBuf,
 
     /// Comma separated list of enabled capsets
-    #[clap(short, long, value_delimiter = ',')]
     pub capset: Option<Vec<CapsetName>>,
 
-    #[clap(flatten)]
     pub flags: GpuFlagsArgs,
 }
 
-#[derive(Parser, Debug)]
-#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug)]
 pub struct GpuFlagsArgs {
     /// GPU device path (e.g., /dev/dri/renderD128)
-    #[clap(long, value_name = "PATH")]
     pub gpu_device: Option<PathBuf>,
 
     /// Disable sandboxing
-    #[clap(long)]
     pub no_sandbox: bool,
 
     /// Disable the Wayland security proxy and connect directly to the compositor
-    #[clap(long)]
     pub no_proxy: bool,
+}
+
+fn print_usage() {
+    eprintln!(
+        "Usage: qubes-virtgpu-host --socket-path SOCKET [OPTIONS]\n\
+         \n\
+         Options:\n\
+         \x20 -s, --socket-path SOCKET  vhost-user Unix domain socket\n\
+         \x20 -c, --capset LIST         Comma separated list of enabled capsets (cross-domain, drm)\n\
+         \x20     --gpu-device PATH     GPU device path (e.g. /dev/dri/renderD128)\n\
+         \x20     --no-sandbox          Disable sandboxing\n\
+         \x20     --no-proxy            Disable the Wayland security proxy and connect directly to the compositor\n\
+         \x20 -h, --help                Print this help"
+    );
+}
+
+fn take_value(
+    args: &mut impl Iterator<Item = String>,
+    flag: &str,
+    inline: Option<&str>,
+) -> Result<String, String> {
+    match inline {
+        Some(value) => Ok(value.to_string()),
+        None => args
+            .next()
+            .ok_or_else(|| format!("{flag} requires a value")),
+    }
+}
+
+fn parse_args() -> Result<GpuArgs, String> {
+    let mut socket_path = None;
+    let mut capset = None;
+    let mut gpu_device = None;
+    let mut no_sandbox = false;
+    let mut no_proxy = false;
+
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
+            _ => (arg.as_str(), None),
+        };
+        match flag {
+            "-h" | "--help" => {
+                print_usage();
+                exit(0);
+            }
+            "-s" | "--socket-path" => {
+                socket_path = Some(PathBuf::from(take_value(&mut args, flag, inline)?));
+            }
+            "-c" | "--capset" => {
+                let value = take_value(&mut args, flag, inline)?;
+                capset = Some(value.split(',').map(str::parse).collect::<Result<_, _>>()?);
+            }
+            "--gpu-device" => {
+                gpu_device = Some(PathBuf::from(take_value(&mut args, flag, inline)?));
+            }
+            "--no-sandbox" => no_sandbox = true,
+            "--no-proxy" => no_proxy = true,
+            _ => return Err(format!("unknown argument: {arg:?}")),
+        }
+    }
+
+    Ok(GpuArgs {
+        socket_path: socket_path.ok_or("missing required --socket-path")?,
+        capset,
+        flags: GpuFlagsArgs {
+            gpu_device,
+            no_sandbox,
+            no_proxy,
+        },
+    })
 }
 
 pub fn config_from_args(
@@ -119,7 +196,14 @@ pub fn config_from_args(
 pub fn main() {
     env_logger::init();
 
-    let args = GpuArgs::parse();
+    let args = match parse_args() {
+        Ok(args) => args,
+        Err(e) => {
+            eprintln!("error: {e}");
+            print_usage();
+            exit(1);
+        }
+    };
 
     let (socket_path, config, no_sandbox, proxy_factory) = match config_from_args(args) {
         Ok(config) => config,

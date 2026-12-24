@@ -16,7 +16,6 @@ resolver = "2"
 xen = ["vm-memory/xen", "vhost/xen", "vhost-user-backend/xen"]
 
 [dependencies]
-clap = { version = "4.6", features = ["derive"] }
 env_logger = "0.11.10"
 landlock = "0.4"
 libc = "0.2"
