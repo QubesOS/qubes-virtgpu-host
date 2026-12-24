@@ -194,6 +194,11 @@ impl SecProxyConfig {
     }
 }
 
+pub const SECPROXY_ENV_HELP: &'static str = "\
+\x20 WL_SECPROXY_BACKGROUND  Decoration color as #rrggbbaa (default: #8ff0a4fa)\n\
+\x20 WL_SECPROXY_THICKNESS   Decoration border thickness in pixels (default: 4)\n\
+";
+
 /// An in-process Wayland security proxy.
 ///
 /// This wraps a [`wl_proxy::state::State`] that is connected to a host compositor

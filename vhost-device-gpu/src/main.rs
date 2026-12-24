@@ -89,7 +89,11 @@ fn print_usage() {
          \x20     --gpu-device PATH     GPU device path (e.g. /dev/dri/renderD128)\n\
          \x20     --no-sandbox          Disable sandboxing\n\
          \x20     --no-proxy            Disable the Wayland security proxy and connect directly to the compositor\n\
-         \x20 -h, --help                Print this help"
+         \x20 -h, --help                Print this help
+         \n\
+         Wayland proxy configuration is read from the environment:\n{}\
+         ",
+         wl_secproxy::SECPROXY_ENV_HELP
     );
 }
 

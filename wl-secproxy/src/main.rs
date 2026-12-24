@@ -1,7 +1,7 @@
 use std::process::Command;
 
 use wl_proxy::simple::SimpleCommandExt;
-use wl_secproxy::{SecProxyConfig, run_standalone};
+use wl_secproxy::{SECPROXY_ENV_HELP, SecProxyConfig, run_standalone};
 
 fn print_usage() {
     eprintln!(
@@ -9,9 +9,7 @@ fn print_usage() {
          \n\
          A Wayland proxy providing window decorations to distinguish security domains.\n\
          \n\
-         Configuration is read from the environment:\n\
-         \x20 WL_SECPROXY_BACKGROUND  Decoration color as #rrggbbaa (default: #8ff0a4fa)\n\
-         \x20 WL_SECPROXY_THICKNESS   Decoration border thickness in pixels (default: 4)\n\
+         Configuration is read from the environment:\n{SECPROXY_ENV_HELP}\
          \n\
          Options:\n\
          \x20 -h, --help          Print this help"
