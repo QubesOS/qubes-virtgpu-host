@@ -46,7 +46,6 @@ pub struct Globals {
     pub monitor_privacy: Option<Rc<MonitorPrivacyState>>,
     pub wl_display: Rc<WlDisplay>,
     pub wl_compositor: Rc<WlCompositor>,
-    pub wl_data_device_manager: Rc<WlDataDeviceManager>,
     pub wl_shm: Rc<WlShm>,
     pub wl_subcompositor: Rc<WlSubcompositor>,
     pub wp_viewporter: Rc<WpViewporter>,
@@ -57,28 +56,30 @@ pub struct Globals {
     pub xdg_wm_base: Rc<XdgWmBase>,
 }
 
-/// Globals the guest may see and bind. Everything else (data device, screencopy,
-/// foreign-toplevel, virtual keyboard, layer shell, ...) is withheld: binding it
-/// would connect the guest straight to the host compositor.
-fn guest_global_allowed(interface: ObjectInterface) -> bool {
+/// Globals the guest may see and bind. Everything else (screencopy, foreign-toplevel,
+/// virtual keyboard, layer shell, ...) is withheld: binding it would connect the guest
+/// straight to the host compositor.
+fn guest_global_allowed(interface: ObjectInterface, config: &SecProxyConfig) -> bool {
     use ObjectInterface::*;
-    matches!(
-        interface,
-        WlCompositor
-            | WlDataDeviceManager
-            | WlShm
-            | WlSubcompositor
-            | WlSeat
-            | WlOutput
-            | XdgWmBase
-            | WpViewporter
-            | WpSinglePixelBufferManagerV1
-            | ZwpLinuxDmabufV1
-            | WpFractionalScaleManagerV1
-            | WpCursorShapeManagerV1
-            | ZwpPointerGesturesV1
-            | ZwpTabletManagerV2
-    )
+    match interface {
+        WlDataDeviceManager => config.data_device,
+        _ => matches!(
+            interface,
+            WlCompositor
+                | WlShm
+                | WlSubcompositor
+                | WlSeat
+                | WlOutput
+                | XdgWmBase
+                | WpViewporter
+                | WpSinglePixelBufferManagerV1
+                | ZwpLinuxDmabufV1
+                | WpFractionalScaleManagerV1
+                | WpCursorShapeManagerV1
+                | ZwpPointerGesturesV1
+                | ZwpTabletManagerV2
+        ),
+    }
 }
 
 /// Handler for the client-facing wl_registry: filters globals and sets up
@@ -207,7 +208,7 @@ impl WlRegistryHandler for ClientWlRegistry {
             ObjectInterface::ZxdgDecorationManagerV1 => {
                 self.mapper.ignore_global(name);
             }
-            _ if guest_global_allowed(interface) => {
+            _ if guest_global_allowed(interface, &self.globals.config) => {
                 self.mapper.forward_global(
                     slf,
                     name,
@@ -260,7 +261,6 @@ impl WlRegistryHandler for ProxyWlRegistry {
                 }
             }
             WlCompositor::INTERFACE => bind!(wl_compositor, WlCompositor, 6),
-            WlDataDeviceManager::INTERFACE => bind!(wl_data_device_manager, WlDataDeviceManager, 4),
             WlShm::INTERFACE => bind!(wl_shm, WlShm, 2),
             WlSubcompositor::INTERFACE => bind!(wl_subcompositor, WlSubcompositor, 1),
             WpViewporter::INTERFACE => bind!(wp_viewporter, WpViewporter, 1),
@@ -337,7 +337,6 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
             };
         }
         expect!(wl_compositor);
-        expect!(wl_data_device_manager);
         expect!(wl_shm);
         expect!(wl_subcompositor);
         expect!(wp_viewporter);
@@ -346,7 +345,6 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
             config: display.config,
             monitor_privacy: display.monitor_privacy.clone(),
             wl_display: self.wl_display.clone(),
-            wl_data_device_manager,
             wl_compositor,
             wl_shm,
             wl_subcompositor,
@@ -384,7 +382,6 @@ pub struct ClientWlDisplay {
     initial_seats: HashMap<u32, u32>,
 
     wl_compositor: Option<Rc<WlCompositor>>,
-    wl_data_device_manager: Option<Rc<WlDataDeviceManager>>,
     wl_shm: Option<Rc<WlShm>>,
     wl_subcompositor: Option<Rc<WlSubcompositor>>,
     wp_viewporter: Option<Rc<WpViewporter>>,
@@ -424,7 +421,6 @@ impl ClientWlDisplay {
             seats: HashMap::new(),
             initial_seats: HashMap::new(),
             wl_compositor: None,
-            wl_data_device_manager: None,
             wl_shm: None,
             wl_subcompositor: None,
             wp_viewporter: None,

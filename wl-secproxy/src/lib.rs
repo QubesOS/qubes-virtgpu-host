@@ -158,6 +158,8 @@ pub struct SecProxyConfig {
     pub thickness: u8,
     /// Hide host outputs and expose a single generic output instead.
     pub monitor_privacy: bool,
+    /// Forward data devices between the guest and host.
+    pub data_device: bool,
 }
 
 impl Default for SecProxyConfig {
@@ -166,6 +168,7 @@ impl Default for SecProxyConfig {
             background: BgColor::default(),
             thickness: 4,
             monitor_privacy: true,
+            data_device: false,
         }
     }
 }
@@ -192,10 +195,12 @@ impl SecProxyConfig {
             .and_then(|x| x.parse::<u8>().ok())
             .unwrap_or(defaults.thickness);
         let monitor_privacy = getenv("WL_SECPROXY_MONITOR_PRIVACY")?.as_deref() != Some("0");
+        let data_device = getenv("WL_SECPROXY_DATA_DEVICE")?.as_deref() == Some("1");
         Ok(Self {
             background,
             thickness,
             monitor_privacy,
+            data_device,
         })
     }
 }
@@ -204,6 +209,7 @@ pub const SECPROXY_ENV_HELP: &'static str = "\
 \x20 WL_SECPROXY_BACKGROUND  Decoration color as #rrggbbaa (default: #8ff0a4fa)\n\
 \x20 WL_SECPROXY_THICKNESS   Decoration border thickness in pixels (default: 4)\n\
 \x20 WL_SECPROXY_MONITOR_PRIVACY  Hide host outputs and expose one fake output (1/0, default: 1)\n\
+\x20 WL_SECPROXY_DATA_DEVICE  Forward data devices between guest and host (1/0, default: 0)\n\
 ";
 
 /// An in-process Wayland security proxy.
