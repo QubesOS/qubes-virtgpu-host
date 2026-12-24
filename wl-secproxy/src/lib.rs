@@ -23,6 +23,7 @@ mod client_buffer;
 mod data_device;
 mod deco;
 mod globals;
+mod output;
 mod seat;
 mod util;
 mod xdg;
@@ -155,6 +156,8 @@ pub struct SecProxyConfig {
     pub background: BgColor,
     /// The thickness of the decorations in pixels.
     pub thickness: u8,
+    /// Hide host outputs and expose a single generic output instead.
+    pub monitor_privacy: bool,
 }
 
 impl Default for SecProxyConfig {
@@ -162,6 +165,7 @@ impl Default for SecProxyConfig {
         Self {
             background: BgColor::default(),
             thickness: 4,
+            monitor_privacy: true,
         }
     }
 }
@@ -187,9 +191,11 @@ impl SecProxyConfig {
         let thickness = getenv("WL_SECPROXY_THICKNESS")?
             .and_then(|x| x.parse::<u8>().ok())
             .unwrap_or(defaults.thickness);
+        let monitor_privacy = getenv("WL_SECPROXY_MONITOR_PRIVACY")?.as_deref() != Some("0");
         Ok(Self {
             background,
             thickness,
+            monitor_privacy,
         })
     }
 }
@@ -197,6 +203,7 @@ impl SecProxyConfig {
 pub const SECPROXY_ENV_HELP: &'static str = "\
 \x20 WL_SECPROXY_BACKGROUND  Decoration color as #rrggbbaa (default: #8ff0a4fa)\n\
 \x20 WL_SECPROXY_THICKNESS   Decoration border thickness in pixels (default: 4)\n\
+\x20 WL_SECPROXY_MONITOR_PRIVACY  Hide host outputs and expose one fake output (1/0, default: 1)\n\
 ";
 
 /// An in-process Wayland security proxy.

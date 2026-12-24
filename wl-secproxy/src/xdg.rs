@@ -38,18 +38,28 @@ use crate::{
     client_buffer,
     deco::Deco,
     globals::Globals,
+    output::MonitorPrivacyState,
     util::{
         self, Bounds, CLAMP_MARGIN, Edges, MAX_CURSOR_DIM, MAX_DND_ICON_DIM, MAX_SURFACE_DIM,
         MAX_UNION_DIM,
     },
 };
 
-pub struct ClientWlCompositor;
+pub struct ClientWlCompositor {
+    pub monitor_privacy: Option<Rc<MonitorPrivacyState>>,
+}
 
 impl WlCompositorHandler for ClientWlCompositor {
     fn handle_create_surface(&mut self, slf: &Rc<WlCompositor>, id: &Rc<WlSurface>) {
-        id.set_handler(ClientWlSurface::default());
+        id.set_handler(ClientWlSurface {
+            monitor_privacy: self.monitor_privacy.clone(),
+            ..Default::default()
+        });
         slf.send_create_surface(id);
+        if let Some(privacy) = &self.monitor_privacy {
+            id.set_forward_to_client(false);
+            privacy.add_surface(id);
+        }
     }
 }
 
@@ -71,6 +81,7 @@ impl CursorOrIcon {
 
 #[derive(Default)]
 pub struct ClientWlSurface {
+    pub monitor_privacy: Option<Rc<MonitorPrivacyState>>,
     pub xdg_surface: Option<Rc<XdgSurface>>,
     pub parent: Option<Rc<WlSurface>>,
     pub children: RefCell<Vec<Rc<WlSurface>>>,
@@ -167,6 +178,9 @@ fn is_cursor_or_icon(surface: &Rc<WlSurface>) -> bool {
 
 impl WlSurfaceHandler for ClientWlSurface {
     fn handle_destroy(&mut self, slf: &Rc<WlSurface>) {
+        if let Some(privacy) = &self.monitor_privacy {
+            privacy.remove_surface(slf);
+        }
         if let Some(xdg_surface) = self.xdg_surface.take()
             && let Ok(mut h) = xdg_surface.try_get_handler_mut::<ClientXdgSurface>()
         {
@@ -1038,7 +1052,7 @@ impl XdgToplevelHandler for ClientXdgToplevel {
     }
 
     fn handle_set_fullscreen(&mut self, slf: &Rc<XdgToplevel>, output: Option<&Rc<WlOutput>>) {
-        slf.send_set_fullscreen(output);
+        slf.send_set_fullscreen(output.filter(|output| output.server_id().is_some()));
     }
 
     fn handle_unset_fullscreen(&mut self, slf: &Rc<XdgToplevel>) {

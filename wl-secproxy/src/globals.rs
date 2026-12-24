@@ -12,6 +12,7 @@ use wl_proxy::{
         wayland::{
             wl_compositor::WlCompositor,
             wl_data_device_manager::WlDataDeviceManager,
+            wl_output::WlOutput,
             wl_registry::{WlRegistry, WlRegistryHandler},
             wl_shm::WlShm,
         },
@@ -32,11 +33,17 @@ pub use wl_proxy::protocols::{
     },
 };
 
-use crate::{SecProxyConfig, seat::ProxyWlSeat, xdg};
+use crate::{
+    SecProxyConfig,
+    output::{FakeOutputHandler, HostOutputHandler, MonitorPrivacyState},
+    seat::ProxyWlSeat,
+    xdg,
+};
 
 #[allow(dead_code)]
 pub struct Globals {
     pub config: SecProxyConfig,
+    pub monitor_privacy: Option<Rc<MonitorPrivacyState>>,
     pub wl_display: Rc<WlDisplay>,
     pub wl_compositor: Rc<WlCompositor>,
     pub wl_data_device_manager: Rc<WlDataDeviceManager>,
@@ -92,6 +99,14 @@ impl ClientWlRegistry {
     }
 }
 
+struct PendingWlRegistry;
+
+impl WlRegistryHandler for PendingWlRegistry {
+    fn handle_bind(&mut self, slf: &Rc<WlRegistry>, _name: u32, _id: Rc<dyn Object>) {
+        crate::util::fail_closed(slf, 1, "early wl_registry.bind");
+    }
+}
+
 impl WlRegistryHandler for ClientWlRegistry {
     fn handle_bind(&mut self, slf: &Rc<WlRegistry>, name: u32, id: Rc<dyn Object>) {
         let valid = match self.mapper.advertised_global(name) {
@@ -110,9 +125,22 @@ impl WlRegistryHandler for ClientWlRegistry {
             return;
         }
         match id.interface() {
-            WlCompositor::INTERFACE => id
-                .downcast::<WlCompositor>()
-                .set_handler(xdg::ClientWlCompositor),
+            WlCompositor::INTERFACE => {
+                id.downcast::<WlCompositor>()
+                    .set_handler(xdg::ClientWlCompositor {
+                        monitor_privacy: self.globals.monitor_privacy.clone(),
+                    })
+            }
+            WlOutput::INTERFACE => {
+                if let Some(privacy) = &self.globals.monitor_privacy {
+                    let output = id.downcast::<WlOutput>();
+                    output.set_forward_to_client(false);
+                    output.set_forward_to_server(false);
+                    output.set_handler(FakeOutputHandler::new(privacy));
+                    privacy.add_fake_output(&output);
+                    return;
+                }
+            }
             XdgWmBase::INTERFACE => id
                 .downcast::<XdgWmBase>()
                 .set_handler(xdg::ClientXdgWmBase {
@@ -160,14 +188,23 @@ impl WlRegistryHandler for ClientWlRegistry {
         interface: ObjectInterface,
         version: u32,
     ) {
-        use ObjectInterface::*;
         if !self.globals_requested {
             self.globals_requested = true;
             self.mapper
-                .add_synthetic_global(slf, ZxdgDecorationManagerV1, 1);
+                .add_synthetic_global(slf, ObjectInterface::ZxdgDecorationManagerV1, 1);
+            if self.globals.monitor_privacy.is_some() {
+                self.mapper.add_synthetic_global(
+                    slf,
+                    ObjectInterface::WlOutput,
+                    WlOutput::XML_VERSION,
+                );
+            }
         }
         match interface {
-            ZxdgDecorationManagerV1 => {
+            ObjectInterface::WlOutput if self.globals.monitor_privacy.is_some() => {
+                self.mapper.ignore_global(name);
+            }
+            ObjectInterface::ZxdgDecorationManagerV1 => {
                 self.mapper.ignore_global(name);
             }
             _ if guest_global_allowed(interface) => {
@@ -211,6 +248,17 @@ impl WlRegistryHandler for ProxyWlRegistry {
             }};
         }
         match interface {
+            WlOutput::INTERFACE => {
+                if let Some(privacy) = &display.monitor_privacy {
+                    let proxy = slf
+                        .state()
+                        .create_object::<WlOutput>(version.min(WlOutput::XML_VERSION));
+                    proxy.set_forward_to_client(false);
+                    proxy.set_handler(HostOutputHandler::new(privacy, name));
+                    slf.send_bind(name, proxy.clone());
+                    privacy.add_host_output(name, proxy);
+                }
+            }
             WlCompositor::INTERFACE => bind!(wl_compositor, WlCompositor, 6),
             WlDataDeviceManager::INTERFACE => bind!(wl_data_device_manager, WlDataDeviceManager, 4),
             WlShm::INTERFACE => bind!(wl_shm, WlShm, 2),
@@ -244,6 +292,14 @@ impl WlRegistryHandler for ProxyWlRegistry {
 
     fn handle_global_remove(&mut self, _slf: &Rc<WlRegistry>, name: u32) {
         let display = &mut *self.wl_display.get_handler_mut::<ClientWlDisplay>();
+        if let Some(privacy) = &display.monitor_privacy
+            && let Some(output) = privacy.remove_host_output(name)
+        {
+            output.unset_handler();
+            if output.version() >= WlOutput::MSG__RELEASE__SINCE {
+                output.send_release();
+            }
+        }
         if display.globals.is_none() {
             display.initial_seats.remove(&name);
             return;
@@ -288,6 +344,7 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
         expect!(xdg_wm_base);
         let globals = Rc::new(Globals {
             config: display.config,
+            monitor_privacy: display.monitor_privacy.clone(),
             wl_display: self.wl_display.clone(),
             wl_data_device_manager,
             wl_compositor,
@@ -300,7 +357,7 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
             zxdg_decoration_manager_v1: display.zxdg_decoration_manager_v1.clone(),
             xdg_wm_base,
         });
-        for wl_registry in mem::take(&mut display.client_registries_without_handlers) {
+        for wl_registry in mem::take(&mut display.pending_client_registries) {
             wl_registry.set_handler(ClientWlRegistry::new(&globals));
         }
         display.globals = Some(globals);
@@ -312,11 +369,11 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
 
 pub struct ClientWlDisplay {
     config: SecProxyConfig,
+    monitor_privacy: Option<Rc<MonitorPrivacyState>>,
     /// The proxy-created wl_registry object.
     registry: Option<Rc<WlRegistry>>,
-    /// The wl_registry objects created by the client before our initial roundtrip has
-    /// completed and we don't yet have a Globals object needed to set the handler.
-    client_registries_without_handlers: Vec<Rc<WlRegistry>>,
+    /// Client registries waiting for the initial roundtrip to complete.
+    pending_client_registries: Vec<Rc<WlRegistry>>,
 
     /// The globals object created after our initial roundtrip.
     globals: Option<Rc<Globals>>,
@@ -358,8 +415,11 @@ impl ClientWlDisplay {
     pub fn new(config: SecProxyConfig) -> Self {
         Self {
             config,
+            monitor_privacy: config
+                .monitor_privacy
+                .then(|| Rc::new(MonitorPrivacyState::default())),
             registry: None,
-            client_registries_without_handlers: Vec::new(),
+            pending_client_registries: Vec::new(),
             globals: None,
             seats: HashMap::new(),
             initial_seats: HashMap::new(),
@@ -395,8 +455,8 @@ impl WlDisplayHandler for ClientWlDisplay {
         if let Some(globals) = &self.globals {
             registry.set_handler(ClientWlRegistry::new(globals));
         } else {
-            self.client_registries_without_handlers
-                .push(registry.clone());
+            registry.set_handler(PendingWlRegistry);
+            self.pending_client_registries.push(registry.clone());
         }
     }
 }
