@@ -85,6 +85,9 @@ pub const VIRTIO_GPU_BIND_RENDER_TARGET: u32 = 2;
 
 pub const VIRTIO_GPU_MAX_SCANOUTS: u32 = 16;
 
+pub const VIRTIO_GPU_CMD_RESOURCE_READ_BLOB: u32 = 0x01f0;
+pub const VIRTIO_GPU_RESP_OK_BLOB_DATA: u32 = 0x11f0;
+
 /// `CHROMIUM(b/277982577)` success responses
 pub const VIRTIO_GPU_RESP_OK_RESOURCE_PLANE_INFO: u32 = 0x11FF;
 
@@ -618,6 +621,30 @@ unsafe impl ByteValued for virtio_gpu_resource_unmap_blob {}
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
+pub struct virtio_gpu_resource_read_blob {
+    pub resource_id: Le32,
+    pub padding: Le32,
+    pub offset: Le64,
+    pub size: Le64,
+}
+
+// SAFETY: The layout of the structure is fixed and can be initialized by
+// reading its content from byte array.
+unsafe impl ByteValued for virtio_gpu_resource_read_blob {}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct virtio_gpu_resp_blob_data {
+    pub hdr: virtio_gpu_ctrl_hdr,
+    pub size: Le64,
+}
+
+// SAFETY: The layout of the structure is fixed and can be initialized by
+// reading its content from byte array.
+unsafe impl ByteValued for virtio_gpu_resp_blob_data {}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
 pub struct virtio_gpu_resp_map_info {
     pub hdr: virtio_gpu_ctrl_hdr,
     pub map_info: Le32,
@@ -711,6 +738,7 @@ pub enum GpuCommand {
     ResourceCreateBlob(virtio_gpu_resource_create_blob, Vec<(GuestAddress, usize)>),
     ResourceMapBlob(virtio_gpu_resource_map_blob),
     ResourceUnmapBlob(virtio_gpu_resource_unmap_blob),
+    ResourceReadBlob(virtio_gpu_resource_read_blob),
     UpdateCursor(virtio_gpu_update_cursor),
     MoveCursor(virtio_gpu_update_cursor),
     ResourceAssignUuid(virtio_gpu_resource_assign_uuid),
@@ -783,6 +811,7 @@ impl GpuCommand {
             ResourceCreateBlob(_info, _vecs) => "ResourceCreateBlob",
             ResourceMapBlob(_info) => "ResourceMapBlob",
             ResourceUnmapBlob(_info) => "ResourceUnmapBlob",
+            ResourceReadBlob(_info) => "ResourceReadBlob",
             UpdateCursor(_info) => "UpdateCursor",
             MoveCursor(_info) => "MoveCursor",
             ResourceAssignUuid(_info) => "ResourceAssignUuid",
@@ -942,6 +971,9 @@ impl GpuCommand {
             VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB => {
                 ResourceUnmapBlob(reader.read_obj().map_err(|_| Error::DescriptorReadFailed)?)
             }
+            VIRTIO_GPU_CMD_RESOURCE_READ_BLOB => {
+                ResourceReadBlob(reader.read_obj().map_err(|_| Error::DescriptorReadFailed)?)
+            }
             VIRTIO_GPU_CMD_UPDATE_CURSOR => {
                 UpdateCursor(reader.read_obj().map_err(|_| Error::DescriptorReadFailed)?)
             }
@@ -989,6 +1021,7 @@ pub enum GpuResponse {
     OkMapInfo {
         map_info: u32,
     },
+    OkBlobData(Vec<u8>),
     ErrUnspec,
     ErrRutabaga(RutabagaError),
     ErrScanout {
@@ -1183,6 +1216,27 @@ impl GpuResponse {
                     .map_err(|_| Error::DescriptorWriteFailed)?;
                 size_of_val(&resp_info)
             }
+            Self::OkBlobData(ref data) => {
+                let header_len = size_of::<virtio_gpu_resp_blob_data>();
+                let data_len = min(
+                    data.len(),
+                    writer.available_bytes().saturating_sub(header_len),
+                );
+                let size =
+                    u64::try_from(data_len).map_err(|_| GpuResponseEncodeError::SizeOverflow)?;
+                let resp_info = virtio_gpu_resp_blob_data {
+                    hdr,
+                    size: size.into(),
+                };
+
+                writer
+                    .write_obj(resp_info)
+                    .map_err(|_| Error::DescriptorWriteFailed)?;
+                writer
+                    .write_all(&data[..data_len])
+                    .map_err(|_| Error::DescriptorWriteFailed)?;
+                header_len + data_len
+            }
             _ => {
                 writer
                     .write_obj(hdr)
@@ -1206,6 +1260,7 @@ impl GpuResponse {
             Self::OkResourcePlaneInfo { .. } => VIRTIO_GPU_RESP_OK_RESOURCE_PLANE_INFO,
             Self::OkResourceUuid { .. } => VIRTIO_GPU_RESP_OK_RESOURCE_UUID,
             Self::OkMapInfo { .. } => VIRTIO_GPU_RESP_OK_MAP_INFO,
+            Self::OkBlobData(_) => VIRTIO_GPU_RESP_OK_BLOB_DATA,
             Self::ErrUnspec | Self::ErrRutabaga(_) | Self::ErrScanout { .. } => {
                 VIRTIO_GPU_RESP_ERR_UNSPEC
             }
@@ -1229,6 +1284,7 @@ impl GpuResponse {
                 | Self::OkResourcePlaneInfo { .. }
                 | Self::OkResourceUuid { .. }
                 | Self::OkMapInfo { .. }
+                | Self::OkBlobData(_)
         )
     }
 }

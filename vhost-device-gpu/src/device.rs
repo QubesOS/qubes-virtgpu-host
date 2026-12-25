@@ -43,6 +43,7 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     io::{self, Result as IoResult},
+    mem::size_of,
     os::fd::{AsRawFd, RawFd},
     sync::{self, Arc, Mutex},
 };
@@ -73,8 +74,8 @@ use vmm_sys_util::{
 use crate::{
     gpu_types::VirtioGpuRing,
     protocol::{
-        virtio_gpu_ctrl_hdr, virtio_gpu_ctx_create, virtio_gpu_resource_create_blob, GpuCommand,
-        GpuCommandDecodeError,
+        virtio_gpu_ctrl_hdr, virtio_gpu_ctx_create, virtio_gpu_resource_create_blob,
+        virtio_gpu_resp_blob_data, GpuCommand, GpuCommandDecodeError,
         GpuResponse::{ErrUnspec, OkNoData},
         GpuResponseEncodeError, VirtioGpuConfig, VirtioGpuResult, CONTROL_QUEUE, CURSOR_QUEUE,
         NUM_QUEUES, POLL_EVENT, QUEUE_SIZE, VIRTIO_GPU_FLAG_FENCE, VIRTIO_GPU_FLAG_INFO_RING_IDX,
@@ -86,6 +87,7 @@ use crate::{
 
 const VIRTIO_GPU_F_BLOB_CTX_ID_FIX: u32 = 6; // Not upstreamed yet
 const VIRTIO_GPU_F_GUEST_SHAREABLE: u32 = 7; // Not upstreamed yet
+const VIRTIO_GPU_F_QUBES_BLOB_READ: u32 = 26; // Not upstreamed
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -221,6 +223,7 @@ impl VhostUserGpuBackendInner {
         hdr: virtio_gpu_ctrl_hdr,
         cmd: GpuCommand,
         _acked_features: u64,
+        max_read_size: usize,
         async_free: &mut Option<EventFd>,
     ) -> VirtioGpuResult {
         renderer.force_ctx_0();
@@ -313,6 +316,12 @@ impl VhostUserGpuBackendInner {
             GpuCommand::ResourceUnmapBlob(req) => {
                 renderer.resource_unmap_blob(req.resource_id.into())
             }
+            GpuCommand::ResourceReadBlob(req) => renderer.resource_read_blob(
+                req.resource_id.into(),
+                req.offset.into(),
+                req.size.into(),
+                max_read_size,
+            ),
         }
     }
 
@@ -370,6 +379,9 @@ impl VhostUserGpuBackendInner {
                     ctrl_hdr,
                     gpu_cmd,
                     self.acked_features,
+                    writer
+                        .available_bytes()
+                        .saturating_sub(size_of::<virtio_gpu_resp_blob_data>()),
                     &mut async_free,
                 );
                 // Unwrap the response from inside Result and log information
@@ -646,6 +658,7 @@ impl VhostUserBackend for VhostUserGpuBackend {
             | (1 << VIRTIO_GPU_F_BLOB_ALIGNMENT)
             | (1 << VIRTIO_GPU_F_CONTEXT_INIT)
             | (1 << VIRTIO_GPU_F_BLOB_CTX_ID_FIX)
+            | (1 << VIRTIO_GPU_F_QUBES_BLOB_READ)
             | if cfg!(feature = "xen") {
                 // TODO: also on KVM but dynamically check if udmabuf found
                 1 << VIRTIO_GPU_F_GUEST_SHAREABLE

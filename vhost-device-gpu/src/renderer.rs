@@ -7,6 +7,7 @@
 
 use std::{
     cell::Cell,
+    cmp::min,
     collections::BTreeMap,
     env,
     ffi::c_void,
@@ -544,5 +545,41 @@ impl Renderer {
 
         resource.shmem_offset = None;
         Ok(OkNoData)
+    }
+
+    pub fn resource_read_blob(
+        &mut self,
+        resource_id: u32,
+        offset: u64,
+        size: u64,
+        max_size: usize,
+    ) -> VirtioGpuResult {
+        let resource = self
+            .resources
+            .get(&resource_id)
+            .ok_or(ErrInvalidResourceId)?;
+        let remaining = resource
+            .size
+            .checked_sub(offset)
+            .ok_or(ErrInvalidParameter)?;
+        let requested = if size == 0 {
+            remaining
+        } else {
+            min(size, remaining)
+        };
+        let max_size = u64::try_from(max_size).map_err(|_| ErrInvalidParameter)?;
+        let len = min(requested, max_size);
+
+        if len == 0 {
+            return Ok(OkBlobData(Vec::new()));
+        }
+
+        let len = usize::try_from(len).map_err(|_| ErrInvalidParameter)?;
+        let handle = self.rutabaga.export_blob(resource_id)?;
+        let mut data = vec![0; len];
+        let read =
+            rustix::io::pread(&handle.os_handle, &mut data, offset).map_err(|_| ErrUnspec)?;
+        data.truncate(read);
+        Ok(OkBlobData(data))
     }
 }
