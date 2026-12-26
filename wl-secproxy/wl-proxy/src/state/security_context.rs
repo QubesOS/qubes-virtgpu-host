@@ -14,6 +14,12 @@ use {
     std::{cell::Cell, os::fd::OwnedFd, rc::Rc},
 };
 
+#[derive(Clone)]
+pub struct SecurityContextMetadata {
+    pub sandbox_engine: String,
+    pub app_id: Option<String>,
+}
+
 pub(super) struct SecurityContextSetup {
     pub(super) server_fd: Rc<OwnedFd>,
     pub(super) close_fd: OwnedFd,
@@ -74,7 +80,10 @@ fn object_error(error: ObjectError) -> StateError {
     StateErrorKind::SecurityContextRequest(error).into()
 }
 
-pub(super) fn establish(state: &Rc<State>) -> Result<Option<SecurityContextSetup>, StateError> {
+pub(super) fn establish(
+    state: &Rc<State>,
+    metadata: &SecurityContextMetadata,
+) -> Result<Option<SecurityContextSetup>, StateError> {
     let display = state.display();
     let registry = display.new_try_send_get_registry().map_err(object_error)?;
     let first_sync = display.new_try_send_sync().map_err(object_error)?;
@@ -95,6 +104,9 @@ pub(super) fn establish(state: &Rc<State>) -> Result<Option<SecurityContextSetup
     let Some(name) = handshake.manager_name.get() else {
         log::info!("host compositor does not provide security-context-manager-v1");
         return Ok(None);
+    };
+    let Some(app_id) = metadata.app_id.as_deref().filter(|id| !id.is_empty()) else {
+        return Err(StateErrorKind::SecurityContextAppId.into());
     };
     let listener = rustix::net::socket_with(
         rustix::net::AddressFamily::UNIX,
@@ -119,6 +131,10 @@ pub(super) fn establish(state: &Rc<State>) -> Result<Option<SecurityContextSetup
     let context = manager
         .new_try_send_create_listener(&listener, &close_read)
         .map_err(object_error)?;
+    context
+        .try_send_set_sandbox_engine(&metadata.sandbox_engine)
+        .map_err(object_error)?;
+    context.try_send_set_app_id(app_id).map_err(object_error)?;
     context.try_send_commit().map_err(object_error)?;
     let second_sync = display.new_try_send_sync().map_err(object_error)?;
     second_sync.set_handler(CallbackHandler {

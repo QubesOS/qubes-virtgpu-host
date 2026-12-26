@@ -1,4 +1,5 @@
 use {
+    super::security_context::SecurityContextMetadata,
     crate::{
         endpoint::Endpoint,
         object::{Object, ObjectPrivate},
@@ -27,7 +28,7 @@ pub struct StateBuilder {
     server: Option<Server>,
     log: bool,
     log_prefix: String,
-    security_context: bool,
+    security_context: Option<SecurityContextMetadata>,
 }
 
 enum Server {
@@ -53,7 +54,7 @@ impl StateBuilder {
             server: Default::default(),
             log: var(WL_PROXY_DEBUG).as_deref() == Ok("1"),
             log_prefix: Default::default(),
-            security_context: false,
+            security_context: None,
         }
     }
 
@@ -70,10 +71,13 @@ impl StateBuilder {
     pub fn build(self) -> Result<Rc<State>, StateError> {
         let server_fd = self.resolve_server()?;
         let state = self.build_inner(server_fd)?;
-        if !self.security_context || state.server.is_none() {
+        let Some(metadata) = &self.security_context else {
+            return Ok(state);
+        };
+        if state.server.is_none() {
             return Ok(state);
         }
-        let setup = match super::security_context::establish(&state) {
+        let setup = match super::security_context::establish(&state, metadata) {
             Ok(setup) => setup,
             Err(e) => {
                 state.destroy();
@@ -267,8 +271,8 @@ impl StateBuilder {
     }
 
     /// Reconnects through a compositor security-context listener when one is available.
-    pub fn with_security_context(mut self) -> Self {
-        self.security_context = true;
+    pub fn with_security_context(mut self, metadata: SecurityContextMetadata) -> Self {
+        self.security_context = Some(metadata);
         self
     }
 

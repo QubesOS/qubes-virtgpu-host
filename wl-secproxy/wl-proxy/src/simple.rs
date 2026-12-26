@@ -6,7 +6,7 @@ use {
         acceptor::{Acceptor, AcceptorError},
         client::ClientHandler,
         protocols::wayland::wl_display::WlDisplayHandler,
-        state::{Destructor, State},
+        state::{Destructor, SecurityContextMetadata, State},
         utils::env::WAYLAND_DISPLAY,
     },
     error_reporter::Report,
@@ -31,7 +31,7 @@ use {
 /// each client that connects to the acceptor.
 pub struct SimpleProxy {
     acceptor: Rc<Acceptor>,
-    security_context: bool,
+    security_context: Option<SecurityContextMetadata>,
 }
 
 /// An error returned by a [`SimpleProxy`].
@@ -52,15 +52,19 @@ enum SimpleProxyErrorKind {
 impl SimpleProxy {
     /// Creates a new [`SimpleProxy`].
     pub fn new() -> Result<SimpleProxy, SimpleProxyError> {
-        Self::new_inner(false)
+        Self::new_inner(None)
     }
 
     /// Creates a proxy that reconnects through host security-context listeners when available.
-    pub fn new_with_security_context() -> Result<SimpleProxy, SimpleProxyError> {
-        Self::new_inner(true)
+    pub fn new_with_security_context(
+        metadata: SecurityContextMetadata,
+    ) -> Result<SimpleProxy, SimpleProxyError> {
+        Self::new_inner(Some(metadata))
     }
 
-    fn new_inner(security_context: bool) -> Result<SimpleProxy, SimpleProxyError> {
+    fn new_inner(
+        security_context: Option<SecurityContextMetadata>,
+    ) -> Result<SimpleProxy, SimpleProxyError> {
         Ok(Self {
             acceptor: Acceptor::new(1000, false).map_err(SimpleProxyErrorKind::CreateAcceptor)?,
             security_context,
@@ -87,7 +91,7 @@ impl SimpleProxy {
         // Keyed by client: an entry holds a pipe fd and must go away when its client's thread ends.
         let destructors = Mutex::new(Some(HashMap::new()));
         let destructors = &destructors;
-        let security_context = self.security_context;
+        let security_context = self.security_context.clone();
         let err = thread::scope(|s| {
             let _stop_all_proxies = OnDrop::new(|| *destructors.lock().unwrap() = None);
             loop {
@@ -98,12 +102,13 @@ impl SimpleProxy {
                 let id = ID.fetch_add(1, Relaxed);
                 let name = format!("socket-{id}");
                 log::debug!("Client {id} connected");
+                let security_context = security_context.clone();
                 let res = thread::Builder::new()
                     .name(name.clone())
                     .spawn_scoped(s, move || {
                         let mut builder = State::builder().with_log_prefix(&name);
-                        if security_context {
-                            builder = builder.with_security_context();
+                        if let Some(metadata) = security_context {
+                            builder = builder.with_security_context(metadata);
                         }
                         let state = builder.build();
                         let state = match state {

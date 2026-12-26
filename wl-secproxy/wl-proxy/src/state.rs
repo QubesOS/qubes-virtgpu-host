@@ -36,6 +36,7 @@ use {
 pub use {
     builder::StateBuilder,
     destructor::{Destructor, RemoteDestructor},
+    security_context::SecurityContextMetadata,
 };
 
 mod builder;
@@ -97,6 +98,8 @@ enum StateErrorKind {
     SecurityContextIo(#[source] io::Error),
     #[error("security context request failed")]
     SecurityContextRequest(#[source] ObjectError),
+    #[error("security context app ID is not configured")]
+    SecurityContextAppId,
 }
 
 /// The proxy state.

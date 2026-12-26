@@ -15,7 +15,7 @@ use std::{fmt, os::fd::OwnedFd, rc::Rc};
 
 use wl_proxy::{
     client::Client,
-    state::{DrainedOutput, State, StateError},
+    state::{DrainedOutput, SecurityContextMetadata, State, StateError},
 };
 
 mod buffer;
@@ -150,7 +150,7 @@ impl Default for BgColor {
 }
 
 /// Configuration for the security proxy.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct SecProxyConfig {
     /// The background color of the decorations.
     pub background: BgColor,
@@ -160,6 +160,8 @@ pub struct SecProxyConfig {
     pub monitor_privacy: bool,
     /// Forward data devices between the guest and host.
     pub data_device: bool,
+    /// Security domain name, such as a qube name in Qubes or a remote hostname.
+    pub security_domain_name: Option<String>,
 }
 
 impl Default for SecProxyConfig {
@@ -169,6 +171,7 @@ impl Default for SecProxyConfig {
             thickness: 4,
             monitor_privacy: true,
             data_device: false,
+            security_domain_name: None,
         }
     }
 }
@@ -196,11 +199,14 @@ impl SecProxyConfig {
             .unwrap_or(defaults.thickness);
         let monitor_privacy = getenv("WL_SECPROXY_MONITOR_PRIVACY")?.as_deref() != Some("0");
         let data_device = getenv("WL_SECPROXY_DATA_DEVICE")?.as_deref() == Some("1");
+        let security_domain_name =
+            getenv("WL_SECPROXY_SECURITY_DOMAIN_NAME")?.filter(|name| !name.is_empty());
         Ok(Self {
             background,
             thickness,
             monitor_privacy,
             data_device,
+            security_domain_name,
         })
     }
 }
@@ -210,7 +216,15 @@ pub const SECPROXY_ENV_HELP: &'static str = "\
 \x20 WL_SECPROXY_THICKNESS   Decoration border thickness in pixels (default: 4)\n\
 \x20 WL_SECPROXY_MONITOR_PRIVACY  Hide host outputs and expose one fake output (1/0, default: 1)\n\
 \x20 WL_SECPROXY_DATA_DEVICE  Forward data devices between guest and host (1/0, default: 0)\n\
+\x20 WL_SECPROXY_SECURITY_DOMAIN_NAME  Security domain name such as a qube name in Qubes or a remote hostname\n\
 ";
+
+fn security_context_metadata(config: &SecProxyConfig) -> SecurityContextMetadata {
+    SecurityContextMetadata {
+        sandbox_engine: "wl-secproxy".to_string(),
+        app_id: config.security_domain_name.clone(),
+    }
+}
 
 /// An in-process Wayland security proxy.
 ///
@@ -236,7 +250,7 @@ impl SecProxy {
     pub fn new(config: SecProxyConfig, server_fd: &Rc<OwnedFd>) -> Result<Self, ProxyError> {
         let state = State::builder()
             .with_server_fd(server_fd)
-            .with_security_context()
+            .with_security_context(security_context_metadata(&config))
             .build()?;
         Ok(Self { state, config })
     }
@@ -249,7 +263,7 @@ impl SecProxy {
         let client = self.state.add_client(socket)?;
         client
             .display()
-            .set_handler(globals::ClientWlDisplay::new(self.config));
+            .set_handler(globals::ClientWlDisplay::new(self.config.clone()));
         Ok(client)
     }
 
@@ -262,7 +276,7 @@ impl SecProxy {
         let client = self.state.add_virtual_client()?;
         client
             .display()
-            .set_handler(globals::ClientWlDisplay::new(self.config));
+            .set_handler(globals::ClientWlDisplay::new(self.config.clone()));
         Ok(VirtualClient {
             state: self.state.clone(),
             client,
@@ -368,13 +382,14 @@ pub fn run_standalone(
 ) -> Result<(), ProxyError> {
     use wl_proxy::simple::SimpleProxy;
 
-    let server = SimpleProxy::new_with_security_context().map_err(|e| {
-        ProxyError::Io(std::io::Error::other(format!(
-            "could not create acceptor: {e}"
-        )))
-    })?;
+    let server = SimpleProxy::new_with_security_context(security_context_metadata(&config))
+        .map_err(|e| {
+            ProxyError::Io(std::io::Error::other(format!(
+                "could not create acceptor: {e}"
+            )))
+        })?;
     on_ready(&server);
-    let err = server.run(move || globals::ClientWlDisplay::new(config));
+    let err = server.run(move || globals::ClientWlDisplay::new(config.clone()));
     Err(ProxyError::Io(std::io::Error::other(format!(
         "proxy exited: {err}"
     ))))

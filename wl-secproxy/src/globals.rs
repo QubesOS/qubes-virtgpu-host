@@ -342,7 +342,7 @@ impl WlCallbackHandler for ProxyFirstSyncHandler {
         expect!(wp_viewporter);
         expect!(xdg_wm_base);
         let globals = Rc::new(Globals {
-            config: display.config,
+            config: display.config.clone(),
             monitor_privacy: display.monitor_privacy.clone(),
             wl_display: self.wl_display.clone(),
             wl_compositor,
@@ -410,11 +410,12 @@ impl ClientWlDisplay {
     }
 
     pub fn new(config: SecProxyConfig) -> Self {
+        let monitor_privacy = config
+            .monitor_privacy
+            .then(|| Rc::new(MonitorPrivacyState::default()));
         Self {
             config,
-            monitor_privacy: config
-                .monitor_privacy
-                .then(|| Rc::new(MonitorPrivacyState::default())),
+            monitor_privacy,
             registry: None,
             pending_client_registries: Vec::new(),
             globals: None,
