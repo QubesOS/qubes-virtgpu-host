@@ -404,7 +404,7 @@ impl CrossDomainWorker {
                     match self.handle_fence(fence, &thread_resample_evt, &mut receive_buf) {
                         Ok(()) => (),
                         Err(e) => {
-                            error!("Worker halting due to: {e}");
+                            error!("Worker halting due to: {e:?}");
                             self.fence_handler.call(fence);
                             return Err(e);
                         }
@@ -413,7 +413,7 @@ impl CrossDomainWorker {
                 CrossDomainJob::ProxySend(data, fds) => {
                     if let Some(ref vc) = self.virtual_client {
                         if let Err(e) = vc.recvmsg(&data, fds) {
-                            error!("Worker halting due to: proxy recvmsg failed: {e}");
+                            error!("Worker halting due to: proxy recvmsg failed: {e:?}");
                             return Err(MagmaGpuError::WithContext("proxy recvmsg failed").into());
                         }
                     }
