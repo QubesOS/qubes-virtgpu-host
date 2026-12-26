@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use wl_proxy::{
@@ -47,6 +47,7 @@ pub struct Deco {
     wl_surface: Rc<WlSurface>,
     viewport: Rc<WpViewport>,
     subsurface: Rc<WlSubsurface>,
+    commit_parent: Option<Weak<WlSurface>>,
     toplevel: Option<Rc<XdgToplevel>>,
     toplevel_decoration: RefCell<Option<Rc<ZxdgToplevelDecorationV1>>>,
     pool: RefCell<SimpleBufferPool>,
@@ -150,8 +151,7 @@ impl DecoSurface {
 }
 
 impl Deco {
-    fn last_top_size(&self) -> i32 {
-        let params = self.last_params.borrow();
+    fn top_size(&self, params: &DecoParams) -> i32 {
         if params.prefers_ssd && !params.is_fullscreen {
             self.border_size + 24
         } else {
@@ -159,10 +159,27 @@ impl Deco {
         }
     }
 
+    fn last_top_size(&self) -> i32 {
+        self.top_size(&self.last_params.borrow())
+    }
+
     pub fn new(
         host_surface: &Rc<WlSurface>,
         toplevel: Option<&Rc<XdgToplevel>>,
         globals: &Rc<Globals>,
+    ) -> Result<Rc<Deco>, ProxyError> {
+        Self::new_inner(host_surface, toplevel, globals, false)
+    }
+
+    pub fn new_extension(parent: &Deco, globals: &Rc<Globals>) -> Result<Rc<Deco>, ProxyError> {
+        Self::new_inner(&parent.wl_surface, None, globals, true)
+    }
+
+    fn new_inner(
+        host_surface: &Rc<WlSurface>,
+        toplevel: Option<&Rc<XdgToplevel>>,
+        globals: &Rc<Globals>,
+        commit_parent: bool,
     ) -> Result<Rc<Deco>, ProxyError> {
         let wl_surface = globals.wl_compositor.new_send_create_surface();
         log::debug!("creating deco for surface {host_surface:?} -> {wl_surface:?}");
@@ -183,6 +200,11 @@ impl Deco {
             wl_surface: wl_surface.clone(),
             viewport,
             subsurface,
+            commit_parent: if commit_parent {
+                Some(Rc::downgrade(host_surface))
+            } else {
+                None
+            },
             toplevel: toplevel.cloned(),
             toplevel_decoration: RefCell::new(None),
             pool: RefCell::new(pool),
@@ -192,6 +214,21 @@ impl Deco {
         });
         wl_surface.set_handler(DecoSurface(deco.clone()));
         Ok(deco)
+    }
+
+    pub fn to_deco_surface_local(&self, bounds: Bounds) -> Bounds {
+        let params = self.last_params.borrow();
+        let top = self.top_size(&params);
+        let origin = (
+            params.bounds.x.saturating_sub(self.border_size),
+            params.bounds.y.saturating_sub(top),
+        );
+        Bounds {
+            x: bounds.x.saturating_sub(origin.0),
+            y: bounds.y.saturating_sub(origin.1),
+            width: bounds.width,
+            height: bounds.height,
+        }
     }
 
     pub fn set_union_bounds(&self, bounds: Bounds) {
@@ -216,10 +253,6 @@ impl Deco {
             let _ = buf.try_send_destroy();
         }
         self.pool.borrow().destroy();
-    }
-
-    pub fn restack_below(&self, other: &Deco) {
-        let _ = self.subsurface.try_send_place_below(&other.wl_surface);
     }
 
     pub fn is_active(&self) -> bool {
@@ -357,6 +390,9 @@ impl Deco {
         opaque.send_destroy();
         self.subsurface
             .send_set_position(bounds.x - b, bounds.y - t);
+        if let Some(parent) = self.commit_parent.as_ref().and_then(Weak::upgrade) {
+            parent.send_commit();
+        }
         self.wl_surface.send_commit();
         Ok(())
     }

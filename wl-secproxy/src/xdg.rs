@@ -1264,7 +1264,7 @@ fn ext_update(
     let Some(surface_local_origin) = own.popup_window_geometry_origin.get() else {
         return true;
     };
-    let Some((toplevel_surface, toplevel_deco, toplevel_geo)) = find_toplevel(&parent) else {
+    let Some((_, toplevel_deco, toplevel_geo)) = find_toplevel(&parent) else {
         return true;
     };
     let inset = own
@@ -1306,7 +1306,7 @@ fn ext_update(
     let ext = if let Some(ext) = own.ext_deco.clone() {
         ext
     } else {
-        let ext = match Deco::new(&toplevel_surface, None, &own.globals) {
+        let ext = match Deco::new_extension(&toplevel_deco, &own.globals) {
             Ok(ext) => ext,
             Err(e) => {
                 log::error!("failed to create decoration: {e}");
@@ -1314,12 +1314,11 @@ fn ext_update(
                 return false;
             }
         };
-        ext.restack_below(&toplevel_deco);
         ext.set_active(toplevel_deco.is_active());
         own.ext_deco = Some(ext.clone());
         ext
     };
-    commit_deco(root, &ext, bounds)
+    commit_deco(root, &ext, toplevel_deco.to_deco_surface_local(bounds))
 }
 
 enum PositionerOp {
