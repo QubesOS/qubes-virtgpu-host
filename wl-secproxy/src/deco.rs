@@ -18,6 +18,7 @@ use wl_proxy::{
             wl_subsurface::WlSubsurface,
             wl_surface::{WlSurface, WlSurfaceHandler},
         },
+        xdg_decoration_unstable_v1::zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
         xdg_shell::xdg_toplevel::{XdgToplevel, XdgToplevelResizeEdge},
     },
 };
@@ -47,6 +48,7 @@ pub struct Deco {
     viewport: Rc<WpViewport>,
     subsurface: Rc<WlSubsurface>,
     toplevel: Option<Rc<XdgToplevel>>,
+    toplevel_decoration: RefCell<Option<Rc<ZxdgToplevelDecorationV1>>>,
     pool: RefCell<SimpleBufferPool>,
     buffer: RefCell<Option<Rc<WlBuffer>>>,
     color: Cell<Option<u32>>,
@@ -182,6 +184,7 @@ impl Deco {
             viewport,
             subsurface,
             toplevel: toplevel.cloned(),
+            toplevel_decoration: RefCell::new(None),
             pool: RefCell::new(pool),
             buffer: RefCell::new(None),
             color: Cell::new(None),
@@ -195,7 +198,14 @@ impl Deco {
         self.next_params.borrow_mut().bounds = bounds;
     }
 
+    pub fn set_toplevel_decoration(&self, decoration: &Rc<ZxdgToplevelDecorationV1>) {
+        *self.toplevel_decoration.borrow_mut() = Some(decoration.clone());
+    }
+
     pub fn destroy(&self) {
+        if let Some(decoration) = self.toplevel_decoration.borrow_mut().take() {
+            let _ = decoration.try_send_destroy();
+        }
         let _ = self.subsurface.try_send_destroy();
         let _ = self.viewport.try_send_destroy();
         let _ = self.wl_surface.try_send_destroy();

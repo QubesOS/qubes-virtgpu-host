@@ -932,6 +932,7 @@ impl XdgSurfaceHandler for ClientXdgSurface {
         if let Some(ref deco_mgr) = self.globals.zxdg_decoration_manager_v1 {
             let deco_obj = deco_mgr.new_send_get_toplevel_decoration(id);
             deco_obj.set_forward_to_client(false);
+            deco.set_toplevel_decoration(&deco_obj);
             deco_obj.send_set_mode(ZxdgToplevelDecorationV1Mode::CLIENT_SIDE);
         }
     }
