@@ -133,7 +133,7 @@ impl CrossDomainWorker {
                                 self.process_proxy_receive(fence, &bytes, fds)?;
                             }
                             None => {
-                                self.fence_handler.call(fence);
+                                self.state.add_job(CrossDomainJob::HandleFence(fence));
                             }
                         }
                     } else {
