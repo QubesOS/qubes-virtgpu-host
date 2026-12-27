@@ -1,0 +1,48 @@
+Name:           qubes-virtgpu-host
+Version:        @VERSION@
+Release:        @REL@%{?dist}
+Summary:        Qubes virtio-gpu device server
+
+Group:          Qubes
+Vendor:         Invisible Things Lab
+License:        (Apache-2.0 OR BSD-3-Clause) AND GPL-3.0-only AND MIT
+URL:            http://www.qubes-os.org
+
+BuildRequires:  cargo
+BuildRequires:  gcc
+BuildRequires:  pkgconfig(libdrm) >= 2.4.50
+BuildRequires:  pkgconfig(libdrm_amdgpu) >= 2.4.121
+BuildRequires:  rust >= 1.89
+
+Source0:        %{name}-%{version}.tar.gz
+ExclusiveArch:  x86_64
+
+%description
+A vhost-user virtio-gpu device server providing cross-domain and DRM native
+contexts to Qubes OS guests.
+
+%prep
+%autosetup
+mkdir -p .cargo
+cat vendor.toml >> .cargo/config.toml
+
+%build
+export RUSTFLAGS="%{build_rustflags}"
+cargo build --offline --locked --release -p qubes-virtgpu-host --features xen
+
+%install
+install -D -m 0755 target/release/qubes-virtgpu-host %{buildroot}%{_bindir}/qubes-virtgpu-host
+install -D -m 0755 xxx-start-virtgpu %{buildroot}%{_bindir}/xxx-start-virtgpu
+
+%check
+export RUSTFLAGS="%{build_rustflags}"
+cargo test --offline --locked --release -p qubes-virtgpu-host --features xen
+
+%files
+%license LICENSE-APACHE LICENSE-BSD-3-Clause wl-secproxy/COPYING
+%doc README.md
+%{_bindir}/qubes-virtgpu-host
+%{_bindir}/xxx-start-virtgpu
+
+%changelog
+@CHANGELOG@

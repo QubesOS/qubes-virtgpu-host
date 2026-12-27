@@ -1,0 +1,8 @@
+host:
+  rpm:
+    build:
+    - rpm_spec/virtgpu-host.spec
+    source:
+      commands:
+      - sudo dnf -q -y install cargo
+      - (cd @SOURCE_DIR@ && cargo vendor --locked vendor > vendor.toml)
