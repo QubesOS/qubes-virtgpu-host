@@ -2,7 +2,6 @@
 set -e
 
 NAME=$1
-BASE=$2
 
 DOMID=$(qvm-prefs "$NAME" xid)
 if ! [[ "$DOMID" =~ ^[0-9]+$ ]]; then
@@ -13,9 +12,8 @@ fi
 sudo mkdir -p /run/qubes-virtio/"$DOMID"
 sudo chown "$(id -u)":"$(id -g)" /run/qubes-virtio/"$DOMID"
 
-sudo bash -s -- "$DOMID" "$BASE" <<'EOF'
+sudo bash -s -- "$DOMID" <<'EOF'
 D=$1
-BASE=$2
 DEV=16
 SIZE=4K
 TY=virtio_mmio
@@ -26,7 +24,6 @@ xenstore-chmod -r /local/domain/$D/device/$TY/$DEV w$D
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend /local/domain/$D/device/$TY/$DEV
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend-id $D
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/type $DEV
-xenstore-write /local/domain/0/backend/$TY/$D/$DEV/base $BASE
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/size $SIZE
 xenstore-chmod -r /local/domain/0/backend/$TY/$D/$DEV r$D
 
