@@ -69,7 +69,7 @@ xenstore-chmod -r /local/domain/$D/device/$TY/$DEV w$D
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend /local/domain/$D/device/$TY/$DEV
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend-id $D # xxx
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/type $DEV
-xenstore-write /local/domain/0/backend/$TY/$D/$DEV/base 0x207000000 # well, depends..
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/base 0xfd000000 # or: 0x104000000, 0x207000000 ..
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/size $SIZE
 xenstore-chmod -r /local/domain/0/backend/$TY/$D/$DEV r$D
 
@@ -78,6 +78,8 @@ xenstore-write /local/domain/$D/device/$TY/$DEV/backend-id 0
 xenstore-write /local/domain/$D/device/$TY/$DEV/state 1
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/state 1
 ```
+
+(XXX: FOR NOW you might need to adjust `base` which varies with frontend RAM size, read `/proc/iomem` and pick an aligned address between RAM and Xen scratchpad..)
 
 Proper Xen toolstack support for provisioning is coming very soon.
 
