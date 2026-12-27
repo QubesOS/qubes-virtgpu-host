@@ -61,7 +61,7 @@ where `bus.sh` is
 D=$1
 DEV=16
 SIZE=4K
-TY=virtio-mmio
+TY=virtio_mmio
 
 xenstore-write /local/domain/$D/device/$TY/$DEV/state 0
 xenstore-chmod -r /local/domain/$D/device/$TY/$DEV w$D

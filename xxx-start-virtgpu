@@ -1,0 +1,60 @@
+#!/bin/bash
+set -e
+
+NAME=$1
+BASE=$2
+
+DOMID=$(qvm-prefs "$NAME" xid)
+if ! [[ "$DOMID" =~ ^[0-9]+$ ]]; then
+    echo "$NAME is not running (no xid)" >&2
+    exit 1
+fi
+
+sudo mkdir -p /run/qubes-virtio/"$DOMID"
+sudo chown "$(id -u)":"$(id -g)" /run/qubes-virtio/"$DOMID"
+
+sudo bash -s -- "$DOMID" "$BASE" <<'EOF'
+D=$1
+BASE=$2
+DEV=16
+SIZE=4K
+TY=virtio_mmio
+
+xenstore-write /local/domain/$D/device/$TY/$DEV/state 0
+xenstore-chmod -r /local/domain/$D/device/$TY/$DEV w$D
+
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend /local/domain/$D/device/$TY/$DEV
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/frontend-id $D
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/type $DEV
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/base $BASE
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/size $SIZE
+xenstore-chmod -r /local/domain/0/backend/$TY/$D/$DEV r$D
+
+xenstore-write /local/domain/$D/device/$TY/$DEV/backend /local/domain/0/backend/$TY/$D/$DEV
+xenstore-write /local/domain/$D/device/$TY/$DEV/backend-id 0
+xenstore-write /local/domain/$D/device/$TY/$DEV/state 1
+xenstore-write /local/domain/0/backend/$TY/$D/$DEV/state 1
+EOF
+
+ulimit -f 65535 || true
+
+LABEL=$(qvm-prefs "$NAME" label)
+case "$LABEL" in
+    red)    COLOR=cc0000 ;;
+    orange) COLOR=f57900 ;;
+    yellow) COLOR=edd400 ;;
+    green)  COLOR=73d216 ;;
+    gray)   COLOR=555753 ;;
+    blue)   COLOR=3465a4 ;;
+    purple) COLOR=75507b ;;
+    black)  COLOR=000000 ;;
+    *)      COLOR=ffffff ;;
+esac
+
+export RUST_LOG=info
+export WL_SECPROXY_DATA_DEVICE=1
+export WL_SECPROXY_SECURITY_DOMAIN_NAME="$NAME"
+export WL_SECPROXY_BACKGROUND="#${COLOR}ff"
+
+# XXX: i915 requires a bit more stuff in the sandbox
+exec qubes-virtgpu-host -c cross-domain,drm -s /run/qubes-virtio/"$DOMID"/gpu.sock --no-sandbox
