@@ -48,10 +48,11 @@ case "$LABEL" in
     *)      COLOR=ffffff ;;
 esac
 
-export RUST_LOG=info
-export WL_SECPROXY_DATA_DEVICE=1
-export WL_SECPROXY_SECURITY_DOMAIN_NAME="$NAME"
-export WL_SECPROXY_BACKGROUND="#${COLOR}ff"
+set -a
+: ${RUST_LOG:=info}
+WL_SECPROXY_DATA_DEVICE=1
+WL_SECPROXY_SECURITY_DOMAIN_NAME="$NAME"
+WL_SECPROXY_BACKGROUND="#${COLOR}ff"
 
 # XXX: i915 requires a bit more stuff in the sandbox
 exec qubes-virtgpu-host -c cross-domain,drm -s /run/qubes-virtio/"$DOMID"/gpu.sock --no-sandbox
