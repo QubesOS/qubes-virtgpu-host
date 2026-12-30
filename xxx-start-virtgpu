@@ -33,7 +33,7 @@ xenstore-write /local/domain/$D/device/$TY/$DEV/state 1
 xenstore-write /local/domain/0/backend/$TY/$D/$DEV/state 1
 EOF
 
-ulimit -f 65535 || true
+ulimit -n 65535 || true
 
 LABEL=$(qvm-prefs "$NAME" label)
 case "$LABEL" in
