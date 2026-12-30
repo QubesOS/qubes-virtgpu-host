@@ -79,19 +79,23 @@ pub fn apply_sandbox(paths: &SandboxPaths) -> Result<(), SandboxError> {
         .set_compatibility(CompatLevel::HardRequirement)
         .create()?;
 
+    let dir_r = AccessFs::ReadFile | AccessFs::ReadDir;
     let rw = AccessFs::ReadFile | AccessFs::WriteFile;
     let dev_rw = rw | AccessFs::IoctlDev;
+    let dir_dev_rw = dir_r | AccessFs::WriteFile | AccessFs::IoctlDev;
+
+    created = add_path_rule(created, &PathBuf::from("/sys"), dir_r)?;
 
     if let Some(path) = &paths.wayland_socket {
         created = add_path_rule(created, path, rw)?;
     }
 
-    if let Some(path) = paths
-        .dri_device
-        .as_ref()
-        .or(paths.dri_dir_fallback.as_ref())
-    {
+    if let Some(path) = &paths.dri_device {
         created = add_path_rule(created, path, dev_rw)?;
+    }
+
+    if let Some(path) = &paths.dri_dir_fallback {
+        created = add_path_rule(created, path, dir_dev_rw)?;
     }
 
     if let Some(path) = &paths.hypervisor_dev {
