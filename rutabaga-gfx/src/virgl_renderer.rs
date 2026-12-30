@@ -340,7 +340,7 @@ extern "C" fn get_drm_fd(cookie: *mut c_void) -> c_int {
                     .unwrap_or(DEFAULT_DRM_FD)
             }
             None => {
-                info!("no valid GPU path provided");
+                info!("using autodetected GPU path");
                 DEFAULT_DRM_FD
             }
         }
