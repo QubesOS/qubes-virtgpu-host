@@ -1,6 +1,6 @@
 [package]
 name = "qubes-virtgpu-host"
-version = "0.0.0"
+version = "0.1.0"
 authors = ["Val Packett <val@invisiblethingslab.com>", "Dorinda Bassey <dbassey@redhat.com>", "Matej Hrica <mhrica@redhat.com>"]
 description = "A virtio-gpu device using the vhost-user protocol."
 repository = "https://github.com/QubesOS/qubes-virtgpu-host"
